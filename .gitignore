@@ -1,0 +1,7 @@
+connection.toml
+*.sqlite3*
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+.voltwatch-env-*/

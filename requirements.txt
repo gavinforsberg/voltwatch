@@ -1,0 +1,2 @@
+pysnmp==7.1.35
+cryptography>=43,<52

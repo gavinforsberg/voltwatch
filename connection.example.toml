@@ -1,0 +1,8 @@
+[snmp]
+host = "127.0.0.1"
+port = 161
+version = "3"
+user = "voltwatch"
+# Single quotes preserve backslashes and double quotation marks literally.
+auth_password = 'enter-authentication-passphrase'
+privacy_password = 'enter-privacy-passphrase'
