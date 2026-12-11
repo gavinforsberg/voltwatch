@@ -43,7 +43,7 @@ function history(){
 const pair=(k,v)=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>';
 function health(r){
  const alert=r.replace===2||r.test==='Failed'||[3,4,5].includes(r.battery), good=r.replace===1&&r.test==='Passed'&&r.battery===2;
- return '<section class="card"><h3>Battery health</h3><div class="health '+(good?'':'neutral')+'"><span aria-hidden="true">'+(good?'✓':'○')+'</span>'+(alert?'Attention required':good?'No reported faults':'Limited diagnostics')+'</div><dl class="pairs">'+pair('Last self-test',r.test)+pair('Internal temperature',r.temperature!=null?r.temperature+' °C':null)+pair('UPS replace-battery alarm',({1:'No',2:'Yes'})[r.replace])+'</dl></section>'
+ return '<section class="card"><h3>Battery health</h3><div class="health '+(good?'':'neutral')+'"><span aria-hidden="true">'+(good?'✓':'○')+'</span>'+(alert?'Attention required':good?'No reported faults':'Limited diagnostics')+'</div><dl class="pairs">'+pair('Last self-test',data.self_test_display ?? r.test)+pair('Internal temperature',r.temperature!=null?r.temperature+' °C':null)+pair('UPS replace-battery alarm',({1:'No',2:'Yes'})[r.replace])+'</dl></section>'
 }
 function maintenance(r){
  const p=data.battery_plan||{};

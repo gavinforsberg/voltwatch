@@ -33,6 +33,15 @@ OIDS = {
 }
 STATES = {2:"On utility",3:"On battery",4:"Boosting",5:"Sleeping",6:"Bypass",7:"Off",8:"Rebooting",9:"Switched bypass",10:"Hardware failure bypass",11:"Software bypass",12:"Trimming"}
 TESTS = {1:"Passed",2:"Failed",3:"Invalid",4:"In progress"}
+def self_test_display(row):
+    result = row.get("test")
+    if result in ("Passed", "Failed"):
+        run_date = battery_plan.service_date(row.get("test_date"), date.today())
+        if run_date:
+            return f"{result} · {run_date:%m/%d/%Y}"
+    return result
+
+
 def sample_demo(t):
     phase = (t % 86400) / 86400
     outage = 0.55 < phase < 0.565
@@ -194,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
                 points=rows[::step]
                 if rows and points[-1]!=rows[-1]: points.append(rows[-1])
                 latest = dict(rows[-1]) if rows else {}
-                body=json.dumps(dict(battery_plan=battery_plan.assess(latest, planning, date.today(), vendor),vendor=vendor,agent=AGENTS[vendor],bundle=bundle.is_file(),demo=demo,error=error,rows=points,events=events[::-1],count=len(rows),host="Sample device" if demo else cfg.get("host","127.0.0.1"))).encode(); mime="application/json"
+                body=json.dumps(dict(self_test_display=self_test_display(latest),battery_plan=battery_plan.assess(latest, planning, date.today(), vendor),vendor=vendor,agent=AGENTS[vendor],bundle=bundle.is_file(),demo=demo,error=error,rows=points,events=events[::-1],count=len(rows),host="Sample device" if demo else cfg.get("host","127.0.0.1"))).encode(); mime="application/json"
         elif url.path in ("/","/app.js","/style.css","/ups.webp","/voltwatch.zip"):
             file=(ROOT/"index.html") if url.path=="/" else (bundle if url.path=="/voltwatch.zip" else ROOT/url.path[1:])
             if not file.exists(): self.send_error(404); return

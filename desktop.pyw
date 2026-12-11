@@ -120,6 +120,8 @@ def show_window():
                          ("Demo mode" if data["demo"] else data.get("agent", "PowerChute") + " monitor") + "  ·  " + row.get("status", "Awaiting telemetry"))
                 for key, (value, unit) in fields.items():
                     reading = row.get(key)
+                    if key == "test":
+                        reading = data.get("self_test_display", reading)
                     if key == "scheduled":
                         plan = data.get("battery_plan", {})
                         reading = plan.get("due")
