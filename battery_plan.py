@@ -17,12 +17,31 @@ def service_date(value, latest=None):
     return None
 
 
+def prediction(value):
+    """Return a comparison date and display string, preserving month precision."""
+    text = str(value).strip()
+    day = service_date(text)
+    if day:
+        return day, day.isoformat()
+    for fmt in ("%d-%b-%Y", "%b %d, %Y", "%B %d, %Y", "%Y-%m", "%Y/%m",
+                "%m/%Y", "%m-%Y", "%b-%Y", "%B-%Y", "%b %Y", "%B %Y"):
+        try:
+            day = datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+        if day.year >= 1980:
+            if "%d" in fmt:
+                return day, day.isoformat()
+            return day.replace(day=monthrange(day.year, day.month)[1]), day.isoformat()[:7]
+    return None, None
+
+
 def months_after(day, months):
     year, month = divmod(day.year * 12 + day.month - 1 + months, 12)
     return date(year, month + 1, min(day.day, monthrange(year, month + 1)[1]))
 
 
-def assess(row, settings, today):
+def assess(row, settings, today, vendor=None):
     replaced = service_date(row.get("replaced"), today)
     original = service_date(settings.get("original_install"), today)
     manufactured = service_date(row.get("manufactured"), today)
@@ -35,10 +54,14 @@ def assess(row, settings, today):
     anchor = max(history) if history else original or manufactured
     origin = ("Latest recorded replacement" if history else
               "Original battery installation" if original else "UPS manufacture date (approximate)")
-    suggested = service_date(row.get("device_due"))
-    if suggested and anchor and suggested < anchor:
-        suggested = None
-    basis = "UPS-reported replacement date" if suggested else None
+    suggested = basis = display = None
+    predictions = [(row.get("device_due"), "UPS-reported replacement date")]
+    predictions.extend((v, "APC battery pack or cartridge prediction") for v in row.get("pack_due", []))
+    for value, source in predictions:
+        day, label = prediction(value)
+        if day and (not anchor or day >= anchor):
+            suggested, basis, display = day, source, label
+            break
     # PowerPanel's displayed schedule for this exact model spans 42 calendar months.
     model_matches = re.search(r"(?<![a-z0-9])CP1000AVRLCDa(?![a-z0-9])",
                               str(row.get("model", "")), re.IGNORECASE)
@@ -75,9 +98,29 @@ def assess(row, settings, today):
              "Due today" if days_left == 0 else
              "Due within 30 days" if days_left is not None and days_left <= 30 else
              "Scheduled" if suggested else "Insufficient data")
+    if display and len(display) == 7:
+        if today.isoformat().startswith(display):
+            state = "Due this month"
+        days_left = None
+    estimated_window = None
+    if not suggested and anchor and vendor == "apc" and re.search(
+            r"smart[- ]?ups|\b(?:smc|smt)\d", str(row.get("model", "")), re.I):
+        # Planning range for conventional Smart-UPS lead-acid batteries.
+        model = str(row.get("model", ""))
+        if not re.search(r"lithium|li[- ]?ion|smart[- ]?ups ultra|\b(?:smtl|srtl)", model, re.I):
+            start, end = months_after(anchor, 36), months_after(anchor, 60)
+            estimated_window = [start.isoformat()[:7], end.isoformat()[:7]]
+            current_month = today.isoformat()[:7]
+            state = ("Past estimated window" if current_month > estimated_window[1] else
+                     "In estimated window" if current_month >= estimated_window[0] else
+                     "Upcoming estimated window")
+            basis = "Voltwatch estimate · typical 3–5 year lead-acid service life"
+    if vendor == "apc" and not suggested and not estimated_window:
+        state = ("Waiting for UPS readings" if not row else
+                 "Battery start date unavailable" if not anchor else "UPS prediction unavailable")
     test_date = service_date(row.get("runtime_test_date"), today)
-    return dict(reported_replacement=replaced.isoformat() if replaced else None, anchor=anchor.isoformat() if anchor else None, origin=origin if anchor else None,
-                due=suggested.isoformat() if suggested else None, days=days_left, state=state, basis=basis,
+    return dict(estimated_window=estimated_window, reported_replacement=replaced.isoformat() if replaced else None, anchor=anchor.isoformat() if anchor else None, origin=origin if anchor else None,
+                due=display or (suggested.isoformat() if suggested else None), days=days_left, state=state, basis=basis,
                 test_date=test_date.isoformat() if test_date else None,
                 prior_battery=bool(test_date and anchor and test_date < anchor))
 

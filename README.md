@@ -11,6 +11,8 @@ For a CyberPower USB installation, follow the [PowerPanel Business Local setup g
 3. Copy `connection.example.toml` to `connection.toml`. Enter the profile's username and both passphrases. On the same computer, the usual SNMP endpoint is `127.0.0.1` on UDP port `161`. PowerChute's HTTPS dashboard uses a separate port.
 4. Double-click **Install Desktop Shortcut.cmd**, then open **Voltwatch** from the desktop. Minimize the window to keep recording. Closing it stops the collector it started.
 
+For APC predictive replacement dates, and automatic age-based estimates, see [APC predictive replacement](BATTERY.md#apc-predictive-replacement).
+
 Select **Open full dashboard** for charts, self-test results, event history, and CSV export. Connection details, alternate launch commands, and troubleshooting are in the [setup guide](SETUP.md).
 
 ## CyberPower PowerPanel Business Local on Windows

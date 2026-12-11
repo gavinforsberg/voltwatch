@@ -91,7 +91,7 @@ def show_window():
     for i, (key, label, unit) in enumerate((
         ("charge", "Battery charge", "%"), ("runtime", "Estimated runtime", " min"),
         ("load", "UPS load", "%"), ("input", "Input voltage", " V"),
-        ("test", "Last self-test", ""), ("replace", "Replace battery", ""),
+        ("test", "Last self-test", ""), ("replace", "UPS replace-battery alarm", ""),
         ("runtime_test", "Runtime estimation test", ""), ("scheduled", "Suggested replacement", ""),
     )):
         box = ttk.Frame(main, padding=(0, 4))
@@ -123,7 +123,11 @@ def show_window():
                     if key == "scheduled":
                         plan = data.get("battery_plan", {})
                         reading = plan.get("due")
-                        if reading and plan["days"] <= 30:
+                        if plan.get("estimated_window"):
+                            reading = " – ".join(plan["estimated_window"]) + "\n" + plan["state"]
+                        elif not reading:
+                            reading = plan.get("state")
+                        elif plan["state"] != "Scheduled":
                             reading += " · " + plan["state"]
                     if key == "replace":
                         reading = {1: "No", 2: "Yes"}.get(reading)

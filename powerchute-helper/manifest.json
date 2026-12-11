@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Voltwatch PowerChute date reader",
+  "version": "1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnIis8rxkRGSc32HL2jRZTQXbEmwWQyLNRdbA7W9rpbfaVcFiE/qWYOlNeCdqFct/PANWDnOo6zsjwH9DXPksedLtI7YZy+WkZmRjX0kTKY4QdTk1DXWBFzAT3s4KId5FsdZYMQJxU7B5IRh01udIHiYf6myScNUAlDB3+t/iuEbpTzP93xLACBmbX8LefLFkn6GTBWQ5/z2c+L9NRVuc1s1Lz0bF/p9i/NDez2jJwZVHspRT3o6gOmts39cCnkNjxEIRDNIuqZSL78D5OLS/5F3RMz3hGvsqKHpGYruUwnitVolmPVQIM5JxF9JazYmAXsUDEtYG1ovvhW320jzNuwIDAQAB",
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://localhost/*",
+        "https://127.0.0.1/*"
+      ],
+      "js": [
+        "read.js"
+      ],
+      "all_frames": true
+    }
+  ]
+}

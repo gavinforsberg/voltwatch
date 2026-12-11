@@ -4,6 +4,14 @@ Open **Battery health**. Voltwatch polls the runtime estimation/calibration resu
 
 The desktop and dashboard refresh the suggested replacement date. If the UPS reports a valid recommendation directly, Voltwatch uses it. Otherwise it adds the reported recommended battery life in months to the latest valid replacement date. For an original battery it uses the configured installation date, or the UPS manufacture date as an approximation. Unset dates such as 12/31/1969, future installation dates, and unavailable intervals do not generate artificial deadlines. Dates within 30 days, due today, and overdue have distinct statuses. The hardware replacement indicator is monitored independently.
 
+## APC predictive replacement
+
+Voltwatch first checks the UPS recommendation in the APC PowerNet MIB. When that date is missing or predates the current battery, it checks the cartridge and pack replacement-date columns and uses the earliest applicable prediction. The schedule can show **Overdue** while the UPS replace-battery alarm reads **No**. A month-only prediction stays due throughout that month.
+
+For conventional lead-acid APC Smart-UPS models, Voltwatch automatically shows an **estimated replacement window** when a reported prediction, known service interval, and replacement history cannot supply a date. The window spans three to five years after the latest recorded battery installation or replacement. When only the UPS manufacture date is available, Voltwatch identifies that approximation under **Start date source**. A newer reported replacement moves the window. If both dates are missing, the schedule identifies the missing input.
+
+The desktop window and the Battery health dashboard update from the existing PowerChute SNMP connection. A date shown only on PowerChute’s web page can differ from the age-based estimate. Firefox and Edge can both remain closed.
+
 ## Automatic CP1000AVRLCDa schedule
 
 Voltwatch recognizes the CP1000AVRLCDa model in the SNMP model name. When the agent omits its service interval, Voltwatch adds 42 calendar months to the battery start date. This interval was inferred from a PowerPanel Local schedule for this model. A directly reported due date or valid device interval takes priority. The automatic schedule supersedes a previously copied manual date for this model. The next poll after changing the replacement date in PowerPanel uses the new date.

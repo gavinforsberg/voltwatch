@@ -45,8 +45,28 @@ def sample_demo(t):
 AGENTS = {"apc": "PowerChute", "cyberpower": "PowerPanel Business Local"}
 
 
+async def apc_pack_dates(get_next):
+    dates = set()
+    for column in ("2.3.10.2.1.8", "2.3.10.4.1.7"):
+        prefix = tuple(map(int, (BASE + column).split(".")))
+        cursor = prefix
+        for _ in range(64):
+            err, status, _, pairs = await get_next(cursor)
+            if err or status or not pairs:
+                break
+            oid, value = pairs[0]
+            oid = tuple(oid)
+            if oid <= cursor or oid[:len(prefix)] != prefix:
+                break
+            day, label = battery_plan.prediction(value.prettyPrint())
+            if day:
+                dates.add((day, label))
+            cursor = oid
+    return [label for _, label in sorted(dates)]
+
+
 async def poll(cfg):
-    from pysnmp.hlapi.v3arch.asyncio import (SnmpEngine,UdpTransportTarget,CommunityData,UsmUserData,ContextData,ObjectType,ObjectIdentity,get_cmd,usmHMACSHAAuthProtocol,usmHMAC192SHA256AuthProtocol,usmAesCfb128Protocol)
+    from pysnmp.hlapi.v3arch.asyncio import (SnmpEngine,UdpTransportTarget,CommunityData,UsmUserData,ContextData,ObjectType,ObjectIdentity,get_cmd,next_cmd,usmHMACSHAAuthProtocol,usmHMAC192SHA256AuthProtocol,usmAesCfb128Protocol)
     vendor = cfg.get("vendor", "apc")
     is_cyberpower = vendor == "cyberpower"
     base, oids = (cyberpower.BASE, cyberpower.OIDS) if is_cyberpower else (BASE, OIDS)
@@ -62,7 +82,10 @@ async def poll(cfg):
         row={"t":int(time.time())}
         async def read(key,oid):
             err,status,_,pairs=await get_cmd(engine,auth,target,ContextData(),ObjectType(ObjectIdentity(base+oid)),lookupMib=False)
+            optional = key in ("runtime_test", "runtime_test_date", "manufactured", "device_due", "service_months")
             if err:
+                if optional and type(err).__name__ == "RequestTimedOut" and row.get("model"):
+                    return
                 kind = type(err).__name__
                 hints = {
                     "RequestTimedOut": "No reply. Check the UDP listener and its owning process. Some agents silently discard requests with mismatched credentials.",
@@ -73,13 +96,16 @@ async def poll(cfg):
                 }
                 raise ConnectionError(f"SNMP {kind} at {host}:{port} (UDP), reading {key}. " + hints.get(kind, "Review the applied SNMP profile."))
 
-            if key in ("runtime_test", "runtime_test_date", "manufactured", "device_due", "service_months") and status:
+            if optional and status:
                 return
             if status and int(status)!=2: raise ConnectionError(f"SNMP agent at {host}:{port} returned {status.prettyPrint()} for {key}. Check Read access.")
             if status or not pairs: return
             val=pairs[0][1]
             if val.__class__.__name__ in ("NoSuchObject","NoSuchInstance","EndOfMibView"): return
-            if key in ("model","serial","test_date","replaced","runtime_test_date","manufactured","device_due"): row[key]=val.prettyPrint()
+            if key in ("model","serial","test_date","replaced","runtime_test_date","manufactured","device_due"):
+                # PowerNet DisplayString values may include trailing NUL padding.
+                row[key] = (val.asOctets().decode("ascii", errors="replace").strip("\x00 ")
+                            if hasattr(val, "asOctets") else val.prettyPrint())
             else: row[key]=int(val)
         for key, oid in oids.items():
             await read(key, oid)
@@ -87,6 +113,13 @@ async def poll(cfg):
         for key in ("charge","runtime","input","output","load","temperature","battery_voltage"):
             if row.get(key)==-1: row.pop(key)
         if len(row)==1: raise ConnectionError(f"No supported {vendor.upper()} readings were returned. Verify the selected vendor and SNMP agent.")
+        if not is_cyberpower and not battery_plan.assess(row, {}, date.today())["due"]:
+            async def get_next(cursor):
+                return await next_cmd(engine, auth, target, ContextData(),
+                                      ObjectType(ObjectIdentity(cursor)), lookupMib=False)
+            dates = await apc_pack_dates(get_next)
+            if dates:
+                row["pack_due"] = dates
         if is_cyberpower: cyberpower.normalize(row)
         if "runtime" in row: row["runtime"]=round(row["runtime"]/6000,1)
         if "status" in row: row["status"]=(cyberpower.STATES if is_cyberpower else STATES).get(row["status"],"Unknown")
@@ -160,7 +193,8 @@ class Handler(BaseHTTPRequestHandler):
                 step=max(1,math.ceil(len(rows)/600))
                 points=rows[::step]
                 if rows and points[-1]!=rows[-1]: points.append(rows[-1])
-                body=json.dumps(dict(battery_plan=battery_plan.assess(rows[-1] if rows else {}, planning, date.today()),vendor=vendor,agent=AGENTS[vendor],bundle=bundle.is_file(),demo=demo,error=error,rows=points,events=events[::-1],count=len(rows),host="Sample device" if demo else cfg.get("host","127.0.0.1"))).encode(); mime="application/json"
+                latest = dict(rows[-1]) if rows else {}
+                body=json.dumps(dict(battery_plan=battery_plan.assess(latest, planning, date.today(), vendor),vendor=vendor,agent=AGENTS[vendor],bundle=bundle.is_file(),demo=demo,error=error,rows=points,events=events[::-1],count=len(rows),host="Sample device" if demo else cfg.get("host","127.0.0.1"))).encode(); mime="application/json"
         elif url.path in ("/","/app.js","/style.css","/ups.webp","/voltwatch.zip"):
             file=(ROOT/"index.html") if url.path=="/" else (bundle if url.path=="/voltwatch.zip" else ROOT/url.path[1:])
             if not file.exists(): self.send_error(404); return
@@ -193,7 +227,8 @@ if __name__=="__main__":
     server=ThreadingHTTPServer((args.bind,args.port),Handler)
     if not demo:
         db=ROOT/"history.sqlite3"
-        with sqlite3.connect(db) as con: con.execute("CREATE TABLE IF NOT EXISTS samples(t INTEGER PRIMARY KEY,data TEXT NOT NULL)")
+        with sqlite3.connect(db) as con:
+            con.execute("CREATE TABLE IF NOT EXISTS samples(t INTEGER PRIMARY KEY,data TEXT NOT NULL)")
         threading.Thread(target=collect,args=(cfg,db),daemon=True).start()
     print(f"Voltwatch at http://{args.bind}:{args.port} ({'demo' if demo else AGENTS[vendor]})",flush=True)
     if args.open: webbrowser.open(f"http://127.0.0.1:{args.port}")
