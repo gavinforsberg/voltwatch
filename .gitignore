@@ -1,4 +1,5 @@
 connection.toml
+connection(bench).toml
 *.sqlite3*
 *.log
 __pycache__/
