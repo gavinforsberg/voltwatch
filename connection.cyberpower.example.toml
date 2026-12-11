@@ -1,0 +1,11 @@
+[snmp]
+vendor = "cyberpower"
+host = "127.0.0.1"
+port = 161
+version = "3"
+user = "voltwatch"
+auth_protocol = "SHA1"
+# In PowerPanel, select SHA authentication and AES privacy.
+# Replace both examples with your own separate 16-31 character keys.
+auth_password = 'enter-authentication-key'
+privacy_password = 'enter-privacy-key'
