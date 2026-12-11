@@ -45,32 +45,67 @@ function health(r){
  const alert=r.replace===2||r.test==='Failed'||[3,4,5].includes(r.battery), good=r.replace===1&&r.test==='Passed'&&r.battery===2;
  return '<section class="card"><h3>Battery health</h3><div class="health '+(good?'':'neutral')+'"><span aria-hidden="true">'+(good?'✓':'○')+'</span>'+(alert?'Attention required':good?'No reported faults':'Limited diagnostics')+'</div><dl class="pairs">'+pair('Last self-test',r.test)+pair('Internal temperature',r.temperature!=null?r.temperature+' °C':null)+pair('Replace battery',({1:'No',2:'Yes'})[r.replace])+'</dl></section>'
 }
+function maintenance(r){
+ const p=data.battery_plan||{};
+ const runtimeRows=pair('Estimation test result',r.runtime_test)+pair('Last estimation test date',p.test_date)+pair('Current estimate at this load',r.runtime!=null?r.runtime+' min':null);
+ const note=p.prior_battery?'The dated test predates the current battery.': 'PowerPanel and PowerChute report the test status and date separately from the current runtime estimate.';
+ const schedule=pair('Suggested replacement',p.due)+pair('Schedule status',p.state)+pair('Days remaining',p.days)+pair('Battery start date',p.anchor)+pair('Start date source',p.origin)+pair('Schedule source',p.basis)+(data.vendor==='cyberpower'?pair('Last replacement reported by SNMP',r.replaced)+pair('Service interval reported by SNMP',r.service_months==null?null:r.service_months+' months'):'');
+ return '<section class="card detail"><h3>Runtime estimation test</h3><dl class="pairs">'+runtimeRows+'</dl><p>'+note+'</p></section><section class="card detail"><h3>Replacement schedule</h3><dl class="pairs">'+schedule+'</dl><p>'+(p.due?'Use this date for planning. Check the live replacement indicator and self-test result for battery faults.':'No usable due date could be calculated. If PowerPanel displays a suggested date, enter it as suggested_replacement under [battery] in connection.toml. See BATTERY.md.')+'</p></section>';
+}
 function events(all){
  const list=all?data.events:data.events.slice(0,3);
  return '<section class="card detail"><div class="cardhead"><h3>'+(all?'Event log':'Recent events')+'</h3>'+(all?range():'<button id="allEvents" class="link" style="margin:0">View all →</button>')+'</div>'+(!list.length?'<p>No status changes recorded in this time range.</p>':list.map(e=>'<div class="event"><strong>'+esc(e.name)+'</strong><span>'+esc(e.detail)+'</span><time>'+stamp(e.t)+'</time></div>').join(''))+'</section>'
+}
+let outageData, outageError = '';
+function outageHistory(){
+ if(outageError) return '<section class="card"><h3>Outage history</h3><p role="alert">Could not load outage history. Refresh to retry.</p></section>';
+ if(!outageData) return '<section class="card"><h3>Outage history</h3><p>Loading recorded readings…</p></section>';
+ const measurement=(v,unit)=>Number.isFinite(v)?v+unit:'—';
+ const rows=outageData.episodes.map(e=>{
+   const seconds=(e.restored ?? e.last)-e.start;
+   const duration=seconds===0?'One sample':measurement(Math.round(seconds/6)/10,' min');
+   return '<tr><td>'+stamp(e.start)+(e.observed_transfer?'':'<br><small>Start unknown</small>')+'</td><td>'+esc(e.outcome)+'<br><small>'+stamp(e.restored ?? e.last)+'</small></td><td>'+duration+'</td><td>'+measurement(e.first_charge,'%')+' → '+measurement(e.last_charge,'%')+'</td><td>'+measurement(e.average_load,'%')+'</td><td>'+measurement(e.initial_runtime,' min')+'</td></tr>';
+ }).join('');
+ return '<section class="card"><h3>Outage history</h3><p>On-battery periods in the past '+outageData.days+' days. Duration runs from the first battery reading to observed utility restoration or the last battery reading. Sampling is approximately once per minute.</p>'+
+ (rows?'<div class="outage-scroll"><table class="outages"><thead><tr><th>First observed</th><th>Outcome / last seen</th><th>Observed duration</th><th>Battery charge</th><th>Avg. load</th><th>Initial runtime estimate</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p>No on-battery readings recorded in this period.</p>')+'</section>';
 }
 function render(){
  if(!data)return;
  const r=data.rows.at(-1)||{},stale=!data.demo&&(data.error||!r.t||Date.now()/1000-r.t>150);
  $('mode').textContent=data.demo?'Demo mode':'Local monitor';
- $('model').textContent=r.model?(r.model.startsWith('APC')?r.model:'APC '+r.model):'APC Smart-UPS';
- $('deviceMeta').textContent=(data.demo?'Simulated telemetry':'PowerChute · USB attached')+'   /   '+(r.serial||'Serial unavailable');
+ const brand=data.vendor==='cyberpower'?'CyberPower':'APC', agent=data.agent||'PowerChute';
+ const model=r.model || (brand==='APC'?'Smart-UPS':'UPS');
+ $('model').textContent=model.toLowerCase().startsWith(brand.toLowerCase())?model:brand+' '+model;
+ document.querySelector('.product').style.display=brand==='CyberPower'?'none':'';
+ $('deviceMeta').textContent=(data.demo?'Simulated telemetry':agent+' · USB attached')+'   /   '+(r.serial||'Serial unavailable');
  $('status').textContent=stale?'Awaiting telemetry':r.status||'Source unknown';
  $('status').className='pill '+(stale||r.status!=='On utility'?'warn':'');
  $('updated').textContent=r.t?'Last reading '+fmt(r.t):'Waiting for first reading';
  $('message').innerHTML=stale?'<div class="banner">'+esc(data.error||'Waiting for a fresh sample.')+(r.t?' Showing readings from '+stamp(r.t)+'.':'')+'</div>':'';
  $('foot').textContent=data.demo?'Simulated readings · 60 s refresh':'Local collection · 60 s refresh';
  if(tab==='Overview') $('view').innerHTML='<div class="metrics">'+['charge','runtime','load','input'].map(k=>metric(k,r)).join('')+'</div><div class="panels">'+history()+health(r)+'</div>'+events(false);
- if(tab==='Battery health') $('view').innerHTML='<div class="panels">'+history()+health(r)+'</div><section class="card detail"><h3>Battery diagnostics</h3><dl class="pairs">'+pair('Battery status',({1:'Unknown',2:'Normal',3:'Low',4:'Fault',5:'Battery absent'})[r.battery])+pair('Battery bus voltage',r.battery_voltage!=null?r.battery_voltage+' V':null)+pair('Recorded replacement date',r.replaced)+pair('Last diagnostic date',r.test_date)+'</dl><p>Charge shows how full the battery is. Compare runtime at similar loads over time, alongside self-test results and the replacement indicator, to assess aging.</p></section>';
+ if(tab==='Battery health') $('view').innerHTML='<div class="panels">'+history()+health(r)+'</div><section class="card detail"><h3>Battery diagnostics</h3><dl class="pairs">'+pair('Battery status',({1:'Unknown',2:'Normal',3:'Low',4:'Fault',5:'Battery absent'})[r.battery])+pair('Battery bus voltage',r.battery_voltage!=null?r.battery_voltage+' V':null)+pair('Recorded replacement date',data.battery_plan?.reported_replacement)+pair('Last diagnostic date',r.test_date)+'</dl><p>Charge shows how full the battery is. Compare runtime at similar loads over time, alongside self-test results and the replacement indicator, to assess aging.</p></section>'+maintenance(r);
+ if(tab==='Outage history') $('view').innerHTML=outageHistory();
  if(tab==='Event log') $('view').innerHTML=events(true);
- if(tab==='Connection') $('view').innerHTML='<section class="card"><h3>PowerChute connection</h3><dl class="pairs">'+pair('Data source',data.demo?'Simulated UPS':'PowerChute SNMP')+pair('Agent',data.host)+pair('Collection interval','60 seconds')+'</dl><p>Keep the UPS connected by USB to the computer running PowerChute. Enable read-only SNMP access in PowerChute, then run Voltwatch on that computer. The setup guide in the download lists the connection settings.</p>'+(data.bundle?'<a class="link" href="/voltwatch.zip" download>Download local monitor ↓</a>':'')+'</section>';
+ if(tab==='Connection') $('view').innerHTML='<section class="card"><h3>'+esc(agent)+' connection</h3><dl class="pairs">'+pair('Data source',data.demo?'Simulated UPS':agent+' SNMP')+pair('Agent',data.host)+pair('Collection interval','60 seconds')+'</dl><p>Keep the UPS connected by USB to the computer running '+esc(agent)+'. Enable SNMP polling in the local agent, then run Voltwatch on that computer. The setup guide in the download lists the connection settings.</p>'+(data.bundle?'<a class="link" href="/voltwatch.zip" download>Download local monitor ↓</a>':'')+'</section>';
  if($('period')) $('period').onchange=e=>{hours=+e.target.value;refresh()};
  if($('series')) $('series').onchange=e=>{series=e.target.value;render()};
  if($('allEvents')) $('allEvents').onclick=()=>switchTab('Event log');
 }
-function switchTab(name){tab=name;if(name==='Battery health')series='runtime';if(name==='Overview')series='load';
+function switchTab(name){tab=name;if(name==='Outage history')refresh();if(name==='Battery health')series='runtime';if(name==='Overview')series='load';
  document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===name);b.setAttribute('aria-pressed',String(b.dataset.tab===name))});render()}
-async function refresh(){const n=++seq;try{const resp=await fetch('/api?hours='+hours);if(!resp.ok)throw Error();const result=await resp.json();if(n!==seq)return;data=result;render()}catch{if(n!==seq)return;$('message').innerHTML='<div class="banner">Monitor unreachable. Retrying in one minute.</div>';$('status').textContent='Disconnected';$('status').className='pill warn'}}
+async function refresh(){const n=++seq;try{const resp=await fetch('/api?hours='+hours);if(!resp.ok)throw Error();const result=await resp.json();if(n!==seq)return;data=result;render();
+ if(tab==='Outage history'){
+   try{
+     const response=await fetch('/api/outages');
+     if(!response.ok) throw Error();
+     const payload=await response.json();
+     if(n!==seq)return;
+     outageData=payload;outageError='';
+   }catch{if(n!==seq)return;outageError='unavailable'}
+   render();
+ }}catch{if(n!==seq)return;$('message').innerHTML='<div class="banner">Monitor unreachable. Retrying in one minute.</div>';$('status').textContent='Disconnected';$('status').className='pill warn'}}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 $('export').onclick=()=>{const a=document.createElement('a');a.href='/export.csv?hours='+hours;a.download=(data?.demo?'sample-':'')+'ups-readings.csv';a.click()};
-refresh();setInterval(refresh,60000);
+if(location.hash==='#outages')switchTab('Outage history');else refresh();
+setInterval(refresh,60000);

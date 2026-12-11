@@ -76,8 +76,8 @@ def show_window():
     from tkinter import ttk
     root = tk.Tk()
     root.title(TITLE)
-    root.geometry("570x385")
-    root.minsize(490, 360)
+    root.geometry("590x460")
+    root.minsize(490, 430)
     if os.name == "nt":
         root.iconbitmap(str(ROOT / "voltwatch.ico"))
     main = ttk.Frame(root, padding=20)
@@ -92,6 +92,7 @@ def show_window():
         ("charge", "Battery charge", "%"), ("runtime", "Estimated runtime", " min"),
         ("load", "UPS load", "%"), ("input", "Input voltage", " V"),
         ("test", "Last self-test", ""), ("replace", "Replace battery", ""),
+        ("runtime_test", "Runtime estimation test", ""), ("scheduled", "Suggested replacement", ""),
     )):
         box = ttk.Frame(main, padding=(0, 4))
         box.grid(row=2+i//2, column=i%2, sticky="ew")
@@ -100,9 +101,10 @@ def show_window():
         ttk.Label(box, textvariable=value, font=("Segoe UI", 14, "bold")).pack(anchor="w")
         fields[key] = (value, unit)
     status = tk.StringVar(value="")
-    ttk.Label(main, textvariable=status, wraplength=445).grid(row=5, column=0, columnspan=2, sticky="w", pady=8)
+    ttk.Label(main, textvariable=status, wraplength=445).grid(row=6, column=0, columnspan=2, sticky="w", pady=8)
     button = ttk.Button(main, text="Open full dashboard", command=lambda: webbrowser.open(URL))
-    button.grid(row=6, column=0, sticky="w")
+    button.grid(row=7, column=0, sticky="w")
+    ttk.Button(main, text="Outage history", command=lambda: webbrowser.open(URL + "#outages")).grid(row=7, column=1, sticky="w")
     stop, updates = threading.Event(), Queue()
     worker = threading.Thread(target=collector, args=(stop, updates))
     worker.start()
@@ -115,9 +117,14 @@ def show_window():
                 row = (data.get("rows") or [{}])[-1]
                 model.set(row.get("model") or "Voltwatch")
                 mode.set("Monitor unavailable" if "failure" in data else
-                         ("Demo mode" if data["demo"] else "Local PowerChute monitor") + "  ·  " + row.get("status", "Awaiting telemetry"))
+                         ("Demo mode" if data["demo"] else data.get("agent", "PowerChute") + " monitor") + "  ·  " + row.get("status", "Awaiting telemetry"))
                 for key, (value, unit) in fields.items():
                     reading = row.get(key)
+                    if key == "scheduled":
+                        plan = data.get("battery_plan", {})
+                        reading = plan.get("due")
+                        if reading and plan["days"] <= 30:
+                            reading += " · " + plan["state"]
                     if key == "replace":
                         reading = {1: "No", 2: "Yes"}.get(reading)
                     value.set("—" if reading is None else str(reading) + unit)

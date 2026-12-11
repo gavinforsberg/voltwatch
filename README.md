@@ -1,6 +1,8 @@
 # Voltwatch
 
-Voltwatch is a local desktop and browser monitor for APC Smart-UPS devices connected by USB to a computer running PowerChute Serial Shutdown. It reads UPS telemetry through PowerChute's SNMP interface and records it in SQLite. PowerChute continues to manage the USB connection and shutdown settings.
+Voltwatch is a local desktop and browser monitor for APC Smart-UPS and CyberPower devices connected by USB to a computer running PowerChute Serial Shutdown or PowerPanel Business Local. Each vendor agent provides SNMP telemetry and manages shutdowns. Voltwatch records the readings locally in SQLite.
+
+For a CyberPower USB installation, follow the [PowerPanel Business Local setup guide](CYBERPOWER.md).
 
 ## APC PowerChute on Windows
 
