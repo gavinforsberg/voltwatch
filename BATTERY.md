@@ -14,7 +14,7 @@ The desktop window and the Battery health dashboard update from the existing Pow
 
 ## Automatic CP1000AVRLCDa schedule
 
-Voltwatch recognizes the CP1000AVRLCDa model in the SNMP model name. When the agent omits its service interval, Voltwatch adds 42 calendar months to the battery start date. This interval was inferred from a PowerPanel Local schedule for this model. A directly reported due date or valid device interval takes priority. The automatic schedule supersedes a previously copied manual date for this model. The next poll after changing the replacement date in PowerPanel uses the new date.
+Voltwatch recognizes the CP1000AVRLCDa model in the SNMP model name. When the agent omits its service interval, Voltwatch adds 42 calendar months to the battery start date. This interval was inferred from a PowerPanel Local schedule for this model. A directly reported due date or valid device interval takes priority. A valid manually entered suggestion takes precedence over calculated dates. The 42-month estimate applies after service history and configured intervals. The next poll after changing the replacement date in PowerPanel uses the new date.
 
 ## Use a suggested date displayed in PowerPanel for other models
 

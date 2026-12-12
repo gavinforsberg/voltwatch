@@ -30,9 +30,13 @@ def summarize(samples, now):
         if status == "On battery":
             if active is None:
                 active = {
-                    "start": row["t"], "observed_transfer": continuous and previous.get("status") in UTILITY,
-                    "initial_runtime": row.get("runtime"), "first_charge": row.get("charge"),
-                    "loads": [], "samples": 0, "restored": None,
+                    "start": row["t"],
+                    "observed_transfer": continuous and previous.get("status") in UTILITY,
+                    "initial_runtime": row.get("runtime"),
+                    "first_charge": row.get("charge"),
+                    "loads": [],
+                    "samples": 0,
+                    "restored": None,
                 }
             active["last"] = row["t"]
             active["last_charge"] = row.get("charge")

@@ -1,8 +1,9 @@
 """Interpret UPS service dates and calculate a traceable battery planning date."""
+
+import re
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 from statistics import median
-import re
 
 
 def service_date(value, latest=None):
@@ -23,8 +24,19 @@ def prediction(value):
     day = service_date(text)
     if day:
         return day, day.isoformat()
-    for fmt in ("%d-%b-%Y", "%b %d, %Y", "%B %d, %Y", "%Y-%m", "%Y/%m",
-                "%m/%Y", "%m-%Y", "%b-%Y", "%B-%Y", "%b %Y", "%B %Y"):
+    for fmt in (
+        "%d-%b-%Y",
+        "%b %d, %Y",
+        "%B %d, %Y",
+        "%Y-%m",
+        "%Y/%m",
+        "%m/%Y",
+        "%m-%Y",
+        "%b-%Y",
+        "%B-%Y",
+        "%b %Y",
+        "%B %Y",
+    ):
         try:
             day = datetime.strptime(text, fmt).date()
         except ValueError:
@@ -41,7 +53,7 @@ def months_after(day, months):
     return date(year, month + 1, min(day.day, monthrange(year, month + 1)[1]))
 
 
-def assess(row, settings, today, vendor=None):
+def battery_history(row, settings, today):
     replaced = service_date(row.get("replaced"), today)
     original = service_date(settings.get("original_install"), today)
     manufactured = service_date(row.get("manufactured"), today)
@@ -52,77 +64,121 @@ def assess(row, settings, today, vendor=None):
     if original:
         history = {d for d in history if d >= original}
     anchor = max(history) if history else original or manufactured
-    origin = ("Latest recorded replacement" if history else
-              "Original battery installation" if original else "UPS manufacture date (approximate)")
-    suggested = basis = display = None
+    origin = (
+        "Latest recorded replacement"
+        if history
+        else "Original battery installation"
+        if original
+        else "UPS manufacture date (approximate)"
+    )
+    return replaced, original, history, anchor, origin
+
+
+MODEL_INTERVALS = {r"(?<![a-z0-9])CP1000AVRLCDa(?![a-z0-9])": 42}
+
+
+def recommendation(row, settings, original, history, anchor):
     predictions = [(row.get("device_due"), "UPS-reported replacement date")]
-    predictions.extend((v, "APC battery pack or cartridge prediction") for v in row.get("pack_due", []))
+    predictions.extend(
+        (v, "APC battery pack or cartridge prediction") for v in row.get("pack_due", [])
+    )
     for value, source in predictions:
         day, label = prediction(value)
         if day and (not anchor or day >= anchor):
-            suggested, basis, display = day, source, label
-            break
-    # PowerPanel's displayed schedule for this exact model spans 42 calendar months.
-    model_matches = re.search(r"(?<![a-z0-9])CP1000AVRLCDa(?![a-z0-9])",
-                              str(row.get("model", "")), re.IGNORECASE)
-    if anchor and not suggested and model_matches:
-        months = row.get("service_months")
-        if isinstance(months, int) and 0 < months <= 1200:
-            suggested = months_after(anchor, months)
-            basis = f"UPS recommendation of {months} months"
-        else:
-            suggested = months_after(anchor, 42)
-            basis = "CP1000AVRLCDa · 42 months observed in PowerPanel"
+            return day, source, label
     entered = service_date(settings.get("suggested_replacement"))
-    if not suggested and entered and (not anchor or entered >= anchor):
-        suggested = entered
-        basis = "Manually entered suggested replacement date"
-    if anchor and not suggested:
+    if entered and (not anchor or entered >= anchor):
+        return entered, "Manually entered suggested replacement date", None
+    if anchor:
         months = row.get("service_months")
-        if isinstance(months, int) and 0 < months <= 1200:
-            suggested = months_after(anchor, months)
-            basis = f"UPS recommendation of {months} months"
-        else:
-            timeline = sorted(history | ({original} if original else set()))
-            spans = [(b - a).days for a, b in zip(timeline, timeline[1:])]
-            if spans:
-                days = round(median(spans))
-                suggested = anchor + timedelta(days=days)
-                basis = f"Median of {len(spans)} recorded service interval(s), {days} days"
-            elif settings.get("interval_months"):
-                months = settings["interval_months"]
-                suggested = months_after(anchor, months)
-                basis = f"Configured planning interval of {months} months"
+        if type(months) is int and 0 < months <= 1200:
+            return months_after(anchor, months), f"UPS recommendation of {months} months", None
+        timeline = sorted(history | ({original} if original else set()))
+        spans = [(b - a).days for a, b in zip(timeline, timeline[1:])]
+        if spans:
+            days = round(median(spans))
+            return (
+                anchor + timedelta(days=days),
+                f"Median of {len(spans)} recorded service interval(s), {days} days",
+                None,
+            )
+        if months := settings.get("interval_months"):
+            return (
+                months_after(anchor, months),
+                f"Configured planning interval of {months} months",
+                None,
+            )
+        for pattern, months in MODEL_INTERVALS.items():
+            if re.search(pattern, str(row.get("model", "")), re.I):
+                return (
+                    months_after(anchor, months),
+                    f"CP1000AVRLCDa · {months} months observed in PowerPanel",
+                    None,
+                )
+    return None, None, None
+
+
+def assess(row, settings, today, vendor=None):
+    replaced, original, history, anchor, origin = battery_history(row, settings, today)
+    suggested, basis, display = recommendation(row, settings, original, history, anchor)
     days_left = (suggested - today).days if suggested else None
-    state = ("Overdue" if days_left is not None and days_left < 0 else
-             "Due today" if days_left == 0 else
-             "Due within 30 days" if days_left is not None and days_left <= 30 else
-             "Scheduled" if suggested else "Insufficient data")
+    state = (
+        "Overdue"
+        if days_left is not None and days_left < 0
+        else "Due today"
+        if days_left == 0
+        else "Due within 30 days"
+        if days_left is not None and days_left <= 30
+        else "Scheduled"
+        if suggested
+        else "Insufficient data"
+    )
     if display and len(display) == 7:
         if today.isoformat().startswith(display):
             state = "Due this month"
         days_left = None
     estimated_window = None
-    if not suggested and anchor and vendor == "apc" and re.search(
-            r"smart[- ]?ups|\b(?:smc|smt)\d", str(row.get("model", "")), re.I):
+    if (
+        not suggested
+        and anchor
+        and vendor == "apc"
+        and re.search(r"smart[- ]?ups|\b(?:smc|smt)\d", str(row.get("model", "")), re.I)
+    ):
         # Planning range for conventional Smart-UPS lead-acid batteries.
         model = str(row.get("model", ""))
         if not re.search(r"lithium|li[- ]?ion|smart[- ]?ups ultra|\b(?:smtl|srtl)", model, re.I):
             start, end = months_after(anchor, 36), months_after(anchor, 60)
             estimated_window = [start.isoformat()[:7], end.isoformat()[:7]]
             current_month = today.isoformat()[:7]
-            state = ("Past estimated window" if current_month > estimated_window[1] else
-                     "In estimated window" if current_month >= estimated_window[0] else
-                     "Upcoming estimated window")
+            state = (
+                "Past estimated window"
+                if current_month > estimated_window[1]
+                else "In estimated window"
+                if current_month >= estimated_window[0]
+                else "Upcoming estimated window"
+            )
             basis = "Voltwatch estimate · typical 3–5 year lead-acid service life"
     if vendor == "apc" and not suggested and not estimated_window:
-        state = ("Waiting for UPS readings" if not row else
-                 "Battery start date unavailable" if not anchor else "UPS prediction unavailable")
+        state = (
+            "Waiting for UPS readings"
+            if not row
+            else "Battery start date unavailable"
+            if not anchor
+            else "UPS prediction unavailable"
+        )
     test_date = service_date(row.get("runtime_test_date"), today)
-    return dict(estimated_window=estimated_window, reported_replacement=replaced.isoformat() if replaced else None, anchor=anchor.isoformat() if anchor else None, origin=origin if anchor else None,
-                due=display or (suggested.isoformat() if suggested else None), days=days_left, state=state, basis=basis,
-                test_date=test_date.isoformat() if test_date else None,
-                prior_battery=bool(test_date and anchor and test_date < anchor))
+    return dict(
+        estimated_window=estimated_window,
+        reported_replacement=replaced.isoformat() if replaced else None,
+        anchor=anchor.isoformat() if anchor else None,
+        origin=origin if anchor else None,
+        due=display or (suggested.isoformat() if suggested else None),
+        days=days_left,
+        state=state,
+        basis=basis,
+        test_date=test_date.isoformat() if test_date else None,
+        prior_battery=bool(test_date and anchor and test_date < anchor),
+    )
 
 
 def validate(settings):

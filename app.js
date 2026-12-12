@@ -1,111 +1,508 @@
-const $ = id => document.getElementById(id);
-const esc = value => String(value ?? 'Unavailable').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt = t => new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
-const stamp = t => new Date(t*1000).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
-let tab='Overview', hours=24, series='load', data, seq=0;
-const paths={
-charge:'<rect x="2" y="6" width="18" height="12" rx="2"/><path d="M22 10v4M6 10v4m4-4v4m4-4v4"/>',
-runtime:'<circle cx="12" cy="13" r="8"/><path d="M12 8v5l3 2M9 2h6"/>',
-load:'<path d="M3 17a9 9 0 1118 0M12 15l5-6M5 17h14"/>',
-input:'<path d="M2 13h5l3-8 4 15 3-8h5"/>'};
-const specs={
-charge:['Battery charge','%','Charge level','#288567','#e8f6ef'],
-runtime:['Est. runtime','min','At current load','#4e82be','#eaf1fc'],
-load:['UPS load','%','Output capacity','#9a6db8','#f3ebfa'],
-input:['Input voltage','V','Utility supply','#d37637','#fff1e4'],
-battery_voltage:['Battery voltage','V'],temperature:['Internal temperature','°C'], output:['Output voltage','V']};
-function metric(key,r){
- const [name,unit,note,color,tint]=specs[key],values=data.rows.slice(-30).map(p=>p[key]).filter(Number.isFinite);
- const lo=Math.min(...values),hi=Math.max(...values),points=values.map((v,i)=>[i*88/Math.max(1,values.length-1),20-(v-lo)/Math.max(hi-lo,1)*14].join(',')).join(' ');
- return '<article class="metric" style="--color:'+color+';--tint:'+tint+'"><label><span class="icon"><svg viewBox="0 0 24 24">'+paths[key]+'</svg></span>'+name+'</label><div class="value">'+(r[key]??'—')+'<em>'+unit+'</em></div><small>'+note+'</small><svg class="spark" aria-hidden="true" viewBox="0 0 90 26"><polyline points="'+points+'" fill="none" stroke="'+color+'" stroke-width="2"/></svg></article>'
+const $ = (id) => document.getElementById(id);
+const esc = (value) =>
+  String(value ?? 'Unavailable').replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
+        c
+      ],
+  );
+const fmt = (t) =>
+  new Date(t * 1000).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+const stamp = (t) =>
+  new Date(t * 1000).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+let tab = 'Overview',
+  hours = 24,
+  series = 'load',
+  data,
+  seq = 0;
+const paths = {
+  charge:
+    '<rect x="2" y="6" width="18" height="12" rx="2"/><path d="M22 10v4M6 10v4m4-4v4m4-4v4"/>',
+  runtime: '<circle cx="12" cy="13" r="8"/><path d="M12 8v5l3 2M9 2h6"/>',
+  load: '<path d="M3 17a9 9 0 1118 0M12 15l5-6M5 17h14"/>',
+  input: '<path d="M2 13h5l3-8 4 15 3-8h5"/>',
+};
+const specs = {
+  charge: ['Battery charge', '%', 'Charge level', '#288567', '#e8f6ef'],
+  runtime: ['Est. runtime', 'min', 'At current load', '#4e82be', '#eaf1fc'],
+  load: ['UPS load', '%', 'Output capacity', '#9a6db8', '#f3ebfa'],
+  input: ['Input voltage', 'V', 'Utility supply', '#d37637', '#fff1e4'],
+  battery_voltage: ['Battery voltage', 'V'],
+  temperature: ['Internal temperature', '°C'],
+  output: ['Output voltage', 'V'],
+};
+function metric(key, r) {
+  const [name, unit, note, color, tint] = specs[key],
+    values = data.rows
+      .slice(-30)
+      .map((p) => p[key])
+      .filter(Number.isFinite);
+  const lo = Math.min(...values),
+    hi = Math.max(...values),
+    points = values
+      .map((v, i) =>
+        [
+          (i * 88) / Math.max(1, values.length - 1),
+          20 - ((v - lo) / Math.max(hi - lo, 1)) * 14,
+        ].join(','),
+      )
+      .join(' ');
+  return (
+    '<article class="metric" style="--color:' +
+    color +
+    ';--tint:' +
+    tint +
+    '"><label><span class="icon"><svg viewBox="0 0 24 24">' +
+    paths[key] +
+    '</svg></span>' +
+    name +
+    '</label><div class="value">' +
+    esc(r[key] ?? '—') +
+    '<em>' +
+    unit +
+    '</em></div><small>' +
+    note +
+    '</small><svg class="spark" aria-hidden="true" viewBox="0 0 90 26"><polyline points="' +
+    points +
+    '" fill="none" stroke="' +
+    color +
+    '" stroke-width="2"/></svg></article>'
+  );
 }
-function range(){return '<select aria-label="History time range" id="period">'+[[1,'1 hour'],[6,'6 hours'],[24,'24 hours'],[168,'7 days'],[720,'30 days']].map(([n,s])=>'<option value="'+n+'" '+(hours===n?'selected':'')+'>'+s+'</option>').join('')+'</select>'}
-function history(){
- const pts=data.rows.filter(p=>Number.isFinite(p[series])),name=specs[series][0],unit=specs[series][1];
- let plot='<p>Waiting for recorded readings.</p>';
- if(pts.length){
- const vals=pts.map(p=>p[series]), min=Math.min(...vals),max=Math.max(...vals),pad=Math.max((max-min)*.12,1);
- const lo=Math.max(0,Math.floor(min-pad)),hi=Math.ceil(max+pad);
- const t0=data.rows[0].t,t1=data.rows.at(-1).t;
- const X=t=>39+541*(t-t0)/Math.max(1,t1-t0),Y=v=>145-126*(v-lo)/(hi-lo);
- let grid='',lines='',area='',previous=null;
- for(let i=0;i<5;i++){const y=19+i*31.5,v=hi-(hi-lo)*i/4;grid+='<path d="M39 '+y+'H580" stroke="#e3e7eb" stroke-dasharray="3 4"/><text x="31" y="'+(y+4)+'" text-anchor="end">'+Number(v.toFixed(1))+'</text>'}
- for(let i=0;i<=4;i++){const t=t0+(t1-t0)*i/4;grid+='<text x="'+(39+541*i/4)+'" y="169" text-anchor="'+(i===0?'start':i===4?'end':'middle')+'">'+(hours>24?new Date(t*1000).toLocaleDateString([],{month:'short',day:'numeric'}):fmt(t))+'</text>'}
- const gap=Math.max(180,Math.ceil(hours*3600/500)*3);
- for(const p of pts){let split=!previous||p.t-previous.t>gap;
- if(split&&previous)area+=' L'+X(previous.t)+' 145 Z ';
- lines+=(split?' M':' L')+X(p.t)+' '+Y(p[series]);area+=(split?' M'+X(p.t)+' 145 L':' L')+X(p.t)+' '+Y(p[series]);previous=p}
- area+=' L'+X(previous.t)+' 145 Z';
- plot='<svg role="img" aria-label="'+name+' history in '+unit+'" class="chart" viewBox="0 0 600 180" preserveAspectRatio="none"><defs><linearGradient id="fill" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#ed844d" stop-opacity=".23"/><stop offset="1" stop-color="#ed844d" stop-opacity=".02"/></linearGradient></defs>'+grid+'<path d="'+area+'" fill="url(#fill)"/><path d="'+lines+'" fill="none" stroke="#e5743c" stroke-width="2" vector-effect="non-scaling-stroke"/><circle r="3" cx="'+X(previous.t)+'" cy="'+Y(previous[series])+'" fill="#e5743c"/></svg>'
- }
- return '<section class="card"><div class="cardhead"><h3>Telemetry history</h3><div class="controls"><select aria-label="Telemetry metric" id="series">'+Object.keys(specs).map(k=>'<option value="'+k+'" '+(series===k?'selected':'')+'>'+specs[k][0]+'</option>').join('')+'</select>'+range()+'</div></div><div class="legend"><i></i>'+name+' ('+unit+')</div>'+plot+'</section>'
+function range() {
+  return (
+    '<select aria-label="History time range" id="period">' +
+    [
+      [1, '1 hour'],
+      [6, '6 hours'],
+      [24, '24 hours'],
+      [168, '7 days'],
+      [720, '30 days'],
+    ]
+      .map(
+        ([n, s]) =>
+          '<option value="' +
+          n +
+          '" ' +
+          (hours === n ? 'selected' : '') +
+          '>' +
+          s +
+          '</option>',
+      )
+      .join('') +
+    '</select>'
+  );
 }
-const pair=(k,v)=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>';
-function health(r){
- const alert=r.replace===2||r.test==='Failed'||[3,4,5].includes(r.battery), good=r.replace===1&&r.test==='Passed'&&r.battery===2;
- return '<section class="card"><h3>Battery health</h3><div class="health '+(good?'':'neutral')+'"><span aria-hidden="true">'+(good?'✓':'○')+'</span>'+(alert?'Attention required':good?'No reported faults':'Limited diagnostics')+'</div><dl class="pairs">'+pair('Last self-test',data.self_test_display ?? r.test)+pair('Internal temperature',r.temperature!=null?r.temperature+' °C':null)+pair('UPS replace-battery alarm',({1:'No',2:'Yes'})[r.replace])+'</dl></section>'
+function history() {
+  const pts = data.rows.filter((p) => Number.isFinite(p[series])),
+    name = specs[series][0],
+    unit = specs[series][1];
+  let plot = '<p>Waiting for recorded readings.</p>';
+  if (pts.length) {
+    const vals = pts.map((p) => p[series]),
+      min = Math.min(...vals),
+      max = Math.max(...vals),
+      pad = Math.max((max - min) * 0.12, 1);
+    const lo = Math.max(0, Math.floor(min - pad)),
+      hi = Math.ceil(max + pad);
+    const t0 = data.rows[0].t,
+      t1 = data.rows.at(-1).t;
+    const X = (t) => 39 + (541 * (t - t0)) / Math.max(1, t1 - t0),
+      Y = (v) => 145 - (126 * (v - lo)) / (hi - lo);
+    let grid = '',
+      lines = '',
+      area = '',
+      previous = null;
+    for (let i = 0; i < 5; i++) {
+      const y = 19 + i * 31.5,
+        v = hi - ((hi - lo) * i) / 4;
+      grid +=
+        '<path d="M39 ' +
+        y +
+        'H580" stroke="#e3e7eb" stroke-dasharray="3 4"/><text x="31" y="' +
+        (y + 4) +
+        '" text-anchor="end">' +
+        Number(v.toFixed(1)) +
+        '</text>';
+    }
+    for (let i = 0; i <= 4; i++) {
+      const t = t0 + ((t1 - t0) * i) / 4;
+      grid +=
+        '<text x="' +
+        (39 + (541 * i) / 4) +
+        '" y="169" text-anchor="' +
+        (i === 0 ? 'start' : i === 4 ? 'end' : 'middle') +
+        '">' +
+        (hours > 24
+          ? new Date(t * 1000).toLocaleDateString([], {
+              month: 'short',
+              day: 'numeric',
+            })
+          : fmt(t)) +
+        '</text>';
+    }
+    const gap = Math.max(180, Math.ceil((hours * 3600) / 500) * 3);
+    for (const p of pts) {
+      let split = !previous || p.t - previous.t > gap;
+      if (split && previous) area += ' L' + X(previous.t) + ' 145 Z ';
+      lines += (split ? ' M' : ' L') + X(p.t) + ' ' + Y(p[series]);
+      area +=
+        (split ? ' M' + X(p.t) + ' 145 L' : ' L') + X(p.t) + ' ' + Y(p[series]);
+      previous = p;
+    }
+    area += ' L' + X(previous.t) + ' 145 Z';
+    plot =
+      '<svg role="img" aria-label="' +
+      name +
+      ' history in ' +
+      unit +
+      '" class="chart" viewBox="0 0 600 180" preserveAspectRatio="none"><defs><linearGradient id="fill" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#ed844d" stop-opacity=".23"/><stop offset="1" stop-color="#ed844d" stop-opacity=".02"/></linearGradient></defs>' +
+      grid +
+      '<path d="' +
+      area +
+      '" fill="url(#fill)"/><path d="' +
+      lines +
+      '" fill="none" stroke="#e5743c" stroke-width="2" vector-effect="non-scaling-stroke"/><circle r="3" cx="' +
+      X(previous.t) +
+      '" cy="' +
+      Y(previous[series]) +
+      '" fill="#e5743c"/></svg>';
+  }
+  return (
+    '<section class="card"><div class="cardhead"><h3>Telemetry history</h3><div class="controls"><select aria-label="Telemetry metric" id="series">' +
+    Object.keys(specs)
+      .map(
+        (k) =>
+          '<option value="' +
+          k +
+          '" ' +
+          (series === k ? 'selected' : '') +
+          '>' +
+          specs[k][0] +
+          '</option>',
+      )
+      .join('') +
+    '</select>' +
+    range() +
+    '</div></div><div class="legend"><i></i>' +
+    name +
+    ' (' +
+    unit +
+    ')</div>' +
+    plot +
+    '</section>'
+  );
 }
-function maintenance(r){
- const p=data.battery_plan||{};
- const runtimeRows=pair('Estimation test result',r.runtime_test)+pair('Last estimation test date',p.test_date)+pair('Current estimate at this load',r.runtime!=null?r.runtime+' min':null);
- const note=p.prior_battery?'The dated test predates the current battery.': 'PowerPanel and PowerChute report the test status and date separately from the current runtime estimate.';
- const schedule=pair('Suggested replacement',p.due || (p.estimated_window ? p.estimated_window.join(' – ') + ' (estimate)' : p.state))+pair('Schedule status',p.state)+pair('Days remaining',p.days)+pair('Battery start date',p.anchor)+pair('Start date source',p.origin)+pair('Schedule source',p.basis)+(data.vendor==='cyberpower'?pair('Last replacement reported by SNMP',r.replaced)+pair('Service interval reported by SNMP',r.service_months==null?null:r.service_months+' months'):'');
- return '<section class="card detail"><h3>Runtime estimation test</h3><dl class="pairs">'+runtimeRows+'</dl><p>'+note+'</p></section><section class="card detail"><h3>Replacement schedule</h3><dl class="pairs">'+schedule+'</dl><p>'+(p.estimated_window?'The estimated window uses the battery start date shown above. PowerChute did not report a usable prediction over SNMP.':p.due?'Use this date for planning. Check the live replacement indicator and self-test result for battery faults.':data.vendor==='apc'?'Voltwatch checks for a prediction on each poll. A battery start date and a recognized Smart-UPS model allow an automatic service-life estimate.':'No usable due date could be calculated. If PowerPanel displays a suggested date, enter it as suggested_replacement under [battery] in connection.toml. See BATTERY.md.')+'</p></section>';
+const pair = (k, v) => '<div><dt>' + k + '</dt><dd>' + esc(v) + '</dd></div>';
+function health(r) {
+  const alert =
+      r.replace === 2 || r.test === 'Failed' || [3, 4, 5].includes(r.battery),
+    good = r.replace === 1 && r.test === 'Passed' && r.battery === 2;
+  return (
+    '<section class="card"><h3>Battery health</h3><div class="health ' +
+    (good ? '' : 'neutral') +
+    '"><span aria-hidden="true">' +
+    (good ? '✓' : '○') +
+    '</span>' +
+    (alert
+      ? 'Attention required'
+      : good
+        ? 'No reported faults'
+        : 'Limited diagnostics') +
+    '</div><dl class="pairs">' +
+    pair('Last self-test', data.self_test_display ?? r.test) +
+    pair(
+      'Internal temperature',
+      r.temperature != null ? r.temperature + ' °C' : null,
+    ) +
+    pair('UPS replace-battery alarm', data.replace_display) +
+    '</dl></section>'
+  );
 }
-function events(all){
- const list=all?data.events:data.events.slice(0,3);
- return '<section class="card detail"><div class="cardhead"><h3>'+(all?'Event log':'Recent events')+'</h3>'+(all?range():'<button id="allEvents" class="link" style="margin:0">View all →</button>')+'</div>'+(!list.length?'<p>No status changes recorded in this time range.</p>':list.map(e=>'<div class="event"><strong>'+esc(e.name)+'</strong><span>'+esc(e.detail)+'</span><time>'+stamp(e.t)+'</time></div>').join(''))+'</section>'
+function maintenance(r) {
+  const p = data.battery_plan || {};
+  const runtimeRows =
+    pair('Estimation test result', r.runtime_test) +
+    pair('Last estimation test date', p.test_date) +
+    pair(
+      'Current estimate at this load',
+      r.runtime != null ? r.runtime + ' min' : null,
+    );
+  const note = p.prior_battery
+    ? 'The dated test predates the current battery.'
+    : 'PowerPanel and PowerChute report the test status and date separately from the current runtime estimate.';
+  const schedule =
+    pair('Suggested replacement', data.schedule_display) +
+    pair('Schedule status', p.state) +
+    pair('Days remaining', p.days) +
+    pair('Battery start date', p.anchor) +
+    pair('Start date source', p.origin) +
+    pair('Schedule source', p.basis) +
+    (data.vendor === 'cyberpower'
+      ? pair('Last replacement reported by SNMP', r.replaced) +
+        pair(
+          'Service interval reported by SNMP',
+          r.service_months == null ? null : r.service_months + ' months',
+        )
+      : '');
+  return (
+    '<section class="card detail"><h3>Runtime estimation test</h3><dl class="pairs">' +
+    runtimeRows +
+    '</dl><p>' +
+    note +
+    '</p></section><section class="card detail"><h3>Replacement schedule</h3><dl class="pairs">' +
+    schedule +
+    '</dl><p>' +
+    (p.estimated_window
+      ? 'The estimated window uses the battery start date shown above. PowerChute did not report a usable prediction over SNMP.'
+      : p.due
+        ? 'Use this date for planning. Check the live replacement indicator and self-test result for battery faults.'
+        : data.vendor === 'apc'
+          ? 'Voltwatch checks for a prediction on each poll. A battery start date and a recognized Smart-UPS model allow an automatic service-life estimate.'
+          : 'No usable due date could be calculated. If PowerPanel displays a suggested date, enter it as suggested_replacement under [battery] in connection.toml. See BATTERY.md.') +
+    '</p></section>'
+  );
 }
-let outageData, outageError = '';
-function outageHistory(){
- if(outageError) return '<section class="card"><h3>Outage history</h3><p role="alert">Could not load outage history. Refresh to retry.</p></section>';
- if(!outageData) return '<section class="card"><h3>Outage history</h3><p>Loading recorded readings…</p></section>';
- const measurement=(v,unit)=>Number.isFinite(v)?v+unit:'—';
- const rows=outageData.episodes.map(e=>{
-   const seconds=(e.restored ?? e.last)-e.start;
-   const duration=seconds===0?'One sample':measurement(Math.round(seconds/6)/10,' min');
-   return '<tr><td>'+stamp(e.start)+(e.observed_transfer?'':'<br><small>Start unknown</small>')+'</td><td>'+esc(e.outcome)+'<br><small>'+stamp(e.restored ?? e.last)+'</small></td><td>'+duration+'</td><td>'+measurement(e.first_charge,'%')+' → '+measurement(e.last_charge,'%')+'</td><td>'+measurement(e.average_load,'%')+'</td><td>'+measurement(e.initial_runtime,' min')+'</td></tr>';
- }).join('');
- return '<section class="card"><h3>Outage history</h3><p>On-battery periods in the past '+outageData.days+' days. Duration runs from the first battery reading to observed utility restoration or the last battery reading. Sampling is approximately once per minute.</p>'+
- (rows?'<div class="outage-scroll"><table class="outages"><thead><tr><th>First observed</th><th>Outcome / last seen</th><th>Observed duration</th><th>Battery charge</th><th>Avg. load</th><th>Initial runtime estimate</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p>No on-battery readings recorded in this period.</p>')+'</section>';
+function events(all) {
+  const list = all ? data.events : data.events.slice(0, 3);
+  return (
+    '<section class="card detail"><div class="cardhead"><h3>' +
+    (all ? 'Event log' : 'Recent events') +
+    '</h3>' +
+    (all
+      ? range()
+      : '<button id="allEvents" class="link" style="margin:0">View all →</button>') +
+    '</div>' +
+    (!list.length
+      ? '<p>No status changes recorded in this time range.</p>'
+      : list
+          .map(
+            (e) =>
+              '<div class="event"><strong>' +
+              esc(e.name) +
+              '</strong><span>' +
+              esc(e.detail) +
+              '</span><time>' +
+              stamp(e.t) +
+              '</time></div>',
+          )
+          .join('')) +
+    '</section>'
+  );
 }
-function render(){
- if(!data)return;
- const r=data.rows.at(-1)||{},stale=!data.demo&&(data.error||!r.t||Date.now()/1000-r.t>150);
- $('mode').textContent=data.demo?'Demo mode':'Local monitor';
- const brand=data.vendor==='cyberpower'?'CyberPower':'APC', agent=data.agent||'PowerChute';
- const model=r.model || (brand==='APC'?'Smart-UPS':'UPS');
- $('model').textContent=model.toLowerCase().startsWith(brand.toLowerCase())?model:brand+' '+model;
- document.querySelector('.product').style.display=brand==='CyberPower'?'none':'';
- $('deviceMeta').textContent=(data.demo?'Simulated telemetry':agent+' · USB attached')+'   /   '+(r.serial||'Serial unavailable');
- $('status').textContent=stale?'Awaiting telemetry':r.status||'Source unknown';
- $('status').className='pill '+(stale||r.status!=='On utility'?'warn':'');
- $('updated').textContent=r.t?'Last reading '+fmt(r.t):'Waiting for first reading';
- $('message').innerHTML=stale?'<div class="banner">'+esc(data.error||'Waiting for a fresh sample.')+(r.t?' Showing readings from '+stamp(r.t)+'.':'')+'</div>':'';
- $('foot').textContent=data.demo?'Simulated readings · 60 s refresh':'Local collection · 60 s refresh';
- if(tab==='Overview') $('view').innerHTML='<div class="metrics">'+['charge','runtime','load','input'].map(k=>metric(k,r)).join('')+'</div><div class="panels">'+history()+health(r)+'</div>'+events(false);
- if(tab==='Battery health') $('view').innerHTML='<div class="panels">'+history()+health(r)+'</div><section class="card detail"><h3>Battery diagnostics</h3><dl class="pairs">'+pair('Battery status',({1:'Unknown',2:'Normal',3:'Low',4:'Fault',5:'Battery absent'})[r.battery])+pair('Battery bus voltage',r.battery_voltage!=null?r.battery_voltage+' V':null)+pair('Recorded replacement date',data.battery_plan?.reported_replacement)+pair('Last diagnostic date',r.test_date)+'</dl><p>Charge shows how full the battery is. Compare runtime at similar loads over time, alongside self-test results and the replacement indicator, to assess aging.</p></section>'+maintenance(r);
- if(tab==='Outage history') $('view').innerHTML=outageHistory();
- if(tab==='Event log') $('view').innerHTML=events(true);
- if(tab==='Connection') $('view').innerHTML='<section class="card"><h3>'+esc(agent)+' connection</h3><dl class="pairs">'+pair('Data source',data.demo?'Simulated UPS':agent+' SNMP')+pair('Agent',data.host)+pair('Collection interval','60 seconds')+'</dl><p>Keep the UPS connected by USB to the computer running '+esc(agent)+'. Enable SNMP polling in the local agent, then run Voltwatch on that computer. The setup guide in the download lists the connection settings.</p>'+(data.bundle?'<a class="link" href="/voltwatch.zip" download>Download local monitor ↓</a>':'')+'</section>';
- if($('period')) $('period').onchange=e=>{hours=+e.target.value;refresh()};
- if($('series')) $('series').onchange=e=>{series=e.target.value;render()};
- if($('allEvents')) $('allEvents').onclick=()=>switchTab('Event log');
+let outageData,
+  outageError = '';
+function outageHistory() {
+  if (outageError)
+    return '<section class="card"><h3>Outage history</h3><p role="alert">Could not load outage history. Refresh to retry.</p></section>';
+  if (!outageData)
+    return '<section class="card"><h3>Outage history</h3><p>Loading recorded readings…</p></section>';
+  const measurement = (v, unit) => (Number.isFinite(v) ? v + unit : '—');
+  const rows = outageData.episodes
+    .map((e) => {
+      const seconds = (e.restored ?? e.last) - e.start;
+      const duration =
+        seconds === 0
+          ? 'One sample'
+          : measurement(Math.round(seconds / 6) / 10, ' min');
+      return (
+        '<tr><td>' +
+        stamp(e.start) +
+        (e.observed_transfer ? '' : '<br><small>Start unknown</small>') +
+        '</td><td>' +
+        esc(e.outcome) +
+        '<br><small>' +
+        stamp(e.restored ?? e.last) +
+        '</small></td><td>' +
+        duration +
+        '</td><td>' +
+        measurement(e.first_charge, '%') +
+        ' → ' +
+        measurement(e.last_charge, '%') +
+        '</td><td>' +
+        measurement(e.average_load, '%') +
+        '</td><td>' +
+        measurement(e.initial_runtime, ' min') +
+        '</td></tr>'
+      );
+    })
+    .join('');
+  return (
+    '<section class="card"><h3>Outage history</h3><p>On-battery periods in the past ' +
+    outageData.days +
+    ' days. Duration runs from the first battery reading to observed utility restoration or the last battery reading. Sampling is approximately once per minute.</p>' +
+    (rows
+      ? '<div class="outage-scroll"><table class="outages"><thead><tr><th>First observed</th><th>Outcome / last seen</th><th>Observed duration</th><th>Battery charge</th><th>Avg. load</th><th>Initial runtime estimate</th></tr></thead><tbody>' +
+        rows +
+        '</tbody></table></div>'
+      : '<p>No on-battery readings recorded in this period.</p>') +
+    '</section>'
+  );
 }
-function switchTab(name){tab=name;if(name==='Outage history')refresh();if(name==='Battery health')series='runtime';if(name==='Overview')series='load';
- document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===name);b.setAttribute('aria-pressed',String(b.dataset.tab===name))});render()}
-async function refresh(){const n=++seq;try{const resp=await fetch('/api?hours='+hours);if(!resp.ok)throw Error();const result=await resp.json();if(n!==seq)return;data=result;render();
- if(tab==='Outage history'){
-   try{
-     const response=await fetch('/api/outages');
-     if(!response.ok) throw Error();
-     const payload=await response.json();
-     if(n!==seq)return;
-     outageData=payload;outageError='';
-   }catch{if(n!==seq)return;outageError='unavailable'}
-   render();
- }}catch{if(n!==seq)return;$('message').innerHTML='<div class="banner">Monitor unreachable. Retrying in one minute.</div>';$('status').textContent='Disconnected';$('status').className='pill warn'}}
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
-$('export').onclick=()=>{const a=document.createElement('a');a.href='/export.csv?hours='+hours;a.download=(data?.demo?'sample-':'')+'ups-readings.csv';a.click()};
-if(location.hash==='#outages')switchTab('Outage history');else refresh();
-setInterval(refresh,60000);
+const views = {
+  Overview: (r, agent) =>
+    '<div class="metrics">' +
+    ['charge', 'runtime', 'load', 'input'].map((k) => metric(k, r)).join('') +
+    '</div><div class="panels">' +
+    history() +
+    health(r) +
+    '</div>' +
+    events(false),
+  'Battery health': (r, agent) =>
+    '<div class="panels">' +
+    history() +
+    health(r) +
+    '</div><section class="card detail"><h3>Battery diagnostics</h3><dl class="pairs">' +
+    pair(
+      'Battery status',
+      { 1: 'Unknown', 2: 'Normal', 3: 'Low', 4: 'Fault', 5: 'Battery absent' }[
+        r.battery
+      ],
+    ) +
+    pair(
+      'Battery bus voltage',
+      r.battery_voltage != null ? r.battery_voltage + ' V' : null,
+    ) +
+    pair('Recorded replacement date', data.battery_plan?.reported_replacement) +
+    pair('Last diagnostic date', r.test_date) +
+    '</dl><p>Charge shows how full the battery is. Compare runtime at similar loads over time, alongside self-test results and the replacement indicator, to assess aging.</p></section>' +
+    maintenance(r),
+  'Outage history': (r, agent) => outageHistory(),
+  'Event log': (r, agent) => events(true),
+  Connection: (r, agent) =>
+    '<section class="card"><h3>' +
+    esc(agent) +
+    ' connection</h3><dl class="pairs">' +
+    pair('Data source', data.demo ? 'Simulated UPS' : agent + ' SNMP') +
+    pair('Agent', data.host) +
+    pair('Voltwatch version', data.version) +
+    pair('Collection interval', '60 seconds') +
+    '</dl><p>Keep the UPS connected by USB to the computer running ' +
+    esc(agent) +
+    '. Enable SNMP polling in the local agent, then run Voltwatch on that computer. The setup guide in the download lists the connection settings.</p>' +
+    (data.bundle
+      ? '<a class="link" href="/voltwatch.zip" download>Download local monitor ↓</a>'
+      : '') +
+    '</section>',
+};
+function render() {
+  if (!data) return;
+  const focused = document.activeElement?.id;
+  const r = data.rows.at(-1) || {},
+    stale = !data.demo && (data.error || !r.t || Date.now() / 1000 - r.t > 150);
+  $('mode').textContent = data.demo ? 'Demo mode' : 'Local monitor';
+  const brand = data.vendor === 'cyberpower' ? 'CyberPower' : 'APC',
+    agent = data.agent || 'PowerChute';
+  const model = r.model || (brand === 'APC' ? 'Smart-UPS' : 'UPS');
+  $('model').textContent = model.toLowerCase().startsWith(brand.toLowerCase())
+    ? model
+    : brand + ' ' + model;
+  document.querySelector('.product').style.display =
+    brand === 'CyberPower' ? 'none' : '';
+  $('deviceMeta').textContent =
+    (data.demo ? 'Simulated telemetry' : agent + ' · USB attached') +
+    '   /   ' +
+    (r.serial || 'Serial unavailable');
+  $('status').textContent = stale
+    ? 'Awaiting telemetry'
+    : r.status || 'Source unknown';
+  $('status').className =
+    'pill ' + (stale || r.status !== 'On utility' ? 'warn' : '');
+  $('updated').textContent = r.t
+    ? 'Last reading ' + fmt(r.t)
+    : 'Waiting for first reading';
+  $('message').innerHTML = stale
+    ? '<div class="banner">' +
+      esc(data.error || 'Waiting for a fresh sample.') +
+      (r.t ? ' Showing readings from ' + stamp(r.t) + '.' : '') +
+      '</div>'
+    : '';
+  $('foot').textContent = data.demo
+    ? 'Simulated readings · 60 s refresh'
+    : 'Local collection · 60 s refresh';
+  const view = $('view');
+  const controls = Array.from(view.querySelectorAll('select'));
+  const content = document.createElement('template');
+  content.innerHTML = views[tab](r, agent);
+  for (const select of controls) {
+    const next = content.content.querySelector('#' + select.id);
+    if (next && next.innerHTML === select.innerHTML) next.replaceWith(select);
+  }
+  view.replaceChildren(content.content);
+  if ($('period'))
+    $('period').onchange = (e) => {
+      hours = +e.target.value;
+      refresh();
+    };
+  if ($('series'))
+    $('series').onchange = (e) => {
+      series = e.target.value;
+      render();
+    };
+  if (focused && $(focused) && document.activeElement.id !== focused)
+    $(focused).focus({ preventScroll: true });
+  if ($('allEvents')) $('allEvents').onclick = () => switchTab('Event log');
+}
+function switchTab(name) {
+  tab = name;
+  if (name === 'Outage history') refresh();
+  if (name === 'Battery health') series = 'runtime';
+  if (name === 'Overview') series = 'load';
+  document.querySelectorAll('nav button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === name);
+    b.setAttribute('aria-pressed', String(b.dataset.tab === name));
+  });
+  render();
+}
+async function refresh() {
+  const n = ++seq;
+  try {
+    const resp = await fetch('/api?hours=' + hours);
+    if (!resp.ok) throw Error();
+    const result = await resp.json();
+    if (n !== seq) return;
+    data = result;
+    render();
+    if (tab === 'Outage history') {
+      try {
+        const response = await fetch('/api/outages');
+        if (!response.ok) throw Error();
+        const payload = await response.json();
+        if (n !== seq) return;
+        outageData = payload;
+        outageError = '';
+      } catch {
+        if (n !== seq) return;
+        outageError = 'unavailable';
+      }
+      render();
+    }
+  } catch {
+    if (n !== seq) return;
+    $('message').innerHTML =
+      '<div class="banner">Monitor unreachable. Retrying in one minute.</div>';
+    $('status').textContent = 'Disconnected';
+    $('status').className = 'pill warn';
+  }
+}
+document
+  .querySelectorAll('nav button')
+  .forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
+$('export').onclick = () => {
+  const a = document.createElement('a');
+  a.href = '/export.csv?hours=' + hours;
+  a.download = (data?.demo ? 'sample-' : '') + 'ups-readings.csv';
+  a.click();
+};
+if (location.hash === '#outages') switchTab('Outage history');
+else refresh();
+setInterval(refresh, 60000);

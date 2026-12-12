@@ -38,3 +38,5 @@ History stays in history.sqlite3 in the extracted folder for up to 90 days. Char
 
 Reference: Schneider Electric, PowerChute Serial Shutdown Agent User Guide, SNMP Settings and SNMP Data Points.
 https://resource.fs.com/mall/resource/powerchute-serial-shutdown-installation-guide.pdf
+
+The desktop shortcut and collector both read the optional `VOLTWATCH_PORT` environment variable for the dashboard port. The standalone collector also accepts `--port`. Startup errors appear in `desktop-startup.log`. Unexpected collection errors are recorded in `voltwatch.log` with two rotating backups.

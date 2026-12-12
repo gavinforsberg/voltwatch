@@ -1,4 +1,5 @@
 """Start Voltwatch using the Python interpreter selected by the user."""
+
 import os
 import subprocess
 import sys
@@ -14,9 +15,11 @@ DEPENDENCY_CHECK = (
 
 def working_python(path):
     try:
-        return path.is_file() and subprocess.run(
-            [str(path), "-c", VERSION_CHECK], capture_output=True
-        ).returncode == 0
+        return (
+            path.is_file()
+            and subprocess.run([str(path), "-c", VERSION_CHECK], capture_output=True).returncode
+            == 0
+        )
     except OSError:
         return False
 
@@ -44,7 +47,10 @@ def select_python():
         python = env / relative
         print(f"Live monitor interpreter: {python}", flush=True)
         if subprocess.run([str(python), "-c", DEPENDENCY_CHECK], capture_output=True).returncode:
-            run_step("Installing SNMP dependencies", [python, "-m", "pip", "install", "-r", "requirements.txt"])
+            run_step(
+                "Installing SNMP dependencies",
+                [python, "-m", "pip", "install", "-r", "requirements.txt"],
+            )
     return python
 
 
@@ -64,8 +70,9 @@ $link.WorkingDirectory = $env:VOLTWATCH_ROOT
 $link.IconLocation = (Join-Path $env:VOLTWATCH_ROOT 'voltwatch.ico') + ',0'
 $link.Save()
 """
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                   env=env, check=True)
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], env=env, check=True
+    )
     print("Installed the Voltwatch desktop shortcut.", flush=True)
 
 
