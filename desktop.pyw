@@ -91,6 +91,77 @@ def collector(stop, updates):
             process.wait()
 
 
+THEME_FILE = Path.home() / ".voltwatch-theme"
+
+
+def add_theme_control(root, main):
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+
+    style = ttk.Style(root)
+    original = style.theme_use()
+    original_bg = root.cget("background")
+    dark_bg = "#141b24"
+    text = "#e7edf5"
+    edge = "#425268"
+    style.theme_create(
+        "voltwatch-dark",
+        parent="clam",
+        settings={
+            ".": {
+                "configure": {"background": dark_bg, "foreground": text, "focuscolor": "#ff9868"}
+            },
+            "TButton": {
+                "configure": {
+                    "background": "#263447",
+                    "bordercolor": edge,
+                    "lightcolor": edge,
+                    "darkcolor": edge,
+                    "padding": 5,
+                },
+                "map": {
+                    "background": [("pressed", "#354864"), ("active", "#304259")],
+                    "bordercolor": [("focus", "#ff9868")],
+                },
+            },
+            "TCheckbutton": {
+                "configure": {
+                    "indicatorbackground": "#243249",
+                    "indicatorforeground": text,
+                    "indicatorcolor": "#243249",
+                },
+                "map": {
+                    "background": [("active", dark_bg)],
+                    "indicatorbackground": [("selected", "#ff9868")],
+                    "indicatorforeground": [("selected", "#141b24")],
+                    "indicatorcolor": [("selected", "#ff9868")],
+                },
+            },
+        },
+    )
+    try:
+        saved = THEME_FILE.read_bytes() == b"dark"
+    except OSError:
+        saved = False
+    dark = tk.BooleanVar(root, value=saved)
+
+    def apply_theme():
+        style.theme_use("voltwatch-dark" if dark.get() else original)
+        root.configure(background=dark_bg if dark.get() else original_bg)
+
+    def toggle():
+        apply_theme()
+        try:
+            THEME_FILE.write_bytes(b"dark" if dark.get() else b"light")
+        except OSError as exc:
+            messagebox.showwarning("Could not save theme", str(exc), parent=root)
+
+    apply_theme()
+    ttk.Checkbutton(main, text="Dark mode", variable=dark, command=toggle).grid(
+        row=0, column=1, sticky="e"
+    )
+
+
 def show_window(start_hidden=False):
     import tkinter as tk
     from tkinter import ttk
@@ -106,9 +177,13 @@ def show_window(start_hidden=False):
     main.columnconfigure((0, 1), weight=1)
     mode = tk.StringVar(value="Starting local monitor…")
     model = tk.StringVar(value="Voltwatch")
-    ttk.Label(main, textvariable=model, font=("Segoe UI", 19, "bold")).grid(
-        row=0, column=0, columnspan=2, sticky="w"
+    header = ttk.Frame(main)
+    header.grid(row=0, column=0, columnspan=2, sticky="ew")
+    header.columnconfigure(0, weight=1)
+    ttk.Label(header, textvariable=model, font=("Segoe UI", 19, "bold"), wraplength=330).grid(
+        row=0, column=0, sticky="w"
     )
+    add_theme_control(root, header)
     ttk.Label(main, textvariable=mode).grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 12))
     fields = {}
     for i, (key, label, unit) in enumerate(

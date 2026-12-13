@@ -1,4 +1,22 @@
 const $ = (id) => document.getElementById(id);
+function showTheme(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('theme').setAttribute('aria-pressed', String(dark));
+  $('theme').firstElementChild.textContent = dark ? '☀' : '☾';
+  $('theme').title = dark ? 'Switch to light mode' : 'Switch to dark mode';
+}
+showTheme(document.documentElement.dataset.theme === 'dark');
+$('theme').onclick = () => {
+  showTheme(document.documentElement.dataset.theme !== 'dark');
+  try {
+    localStorage.setItem('voltwatch-theme', document.documentElement.dataset.theme);
+  } catch {
+    // Private browsing may allow only an in-memory preference.
+  }
+};
+window.addEventListener('storage', (event) => {
+  if (event.key === 'voltwatch-theme') showTheme(event.newValue === 'dark');
+});
 const esc = (value) =>
   String(value ?? 'Unavailable').replace(
     /[&<>"']/g,
