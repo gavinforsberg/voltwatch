@@ -6,7 +6,11 @@ Run Voltwatch on the computer attached to the UPS. PowerChute Serial Shutdown re
 
 Extract the update into the folder holding your working connection.toml. Double-click **Install Desktop Shortcut.cmd** once. Then open **Voltwatch** from your Windows desktop. The shortcut uses your installed Python environment and the local configuration and history in that folder. Keep the folder in place.
 
-The desktop window shows current readings. **Open full dashboard** opens history, diagnostics, events, and CSV export in your browser. Minimize the desktop window to continue collecting. Closing it stops the monitor it started. If a monitor was already running in PowerShell, the window connects to it and leaves its lifecycle with PowerShell.
+The desktop window shows current readings. **Open full dashboard** opens history, diagnostics, events, and CSV export in your browser. On Windows, click **X** to hide the desktop window and keep recording. Click the Voltwatch icon near the clock (check the hidden icons arrow) or use the desktop shortcut to reopen the window. Right-click the icon for **Open dashboard** or **Exit Voltwatch**. Exit stops the collector started by this window. Use Exit before applying updates.
+
+Select **Start at sign-in** to launch quietly in the tray when you sign into Windows. Clear it to disable automatic startup. The setting applies to your Windows account and uses the current installation path. Recording continues with the screen locked while the computer is awake. Sleep, shutdown, and signing out interrupt collection.
+
+If a monitor was already running in PowerShell, the window connects to it and leaves its lifecycle with PowerShell.
 
 ## Connect to PowerChute
 

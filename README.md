@@ -9,7 +9,7 @@ For a CyberPower USB installation, follow the [PowerPanel Business Local setup g
 1. Install Python 3.11 or newer with Tk support. Download or clone this repository into a writable folder on the computer running PowerChute.
 2. Verify that PowerChute shows readings from the UPS. In **SNMP Settings**, enable SNMPv3 and create a **Read** profile with **SHA256** authentication and **AES-128** privacy.
 3. Copy `connection.example.toml` to `connection.toml`. Enter the profile's username and both passphrases. On the same computer, the usual SNMP endpoint is `127.0.0.1` on UDP port `161`. PowerChute's HTTPS dashboard uses a separate port.
-4. Double-click **Install Desktop Shortcut.cmd**, then open **Voltwatch** from the desktop. Minimize the window to keep recording. Closing it stops the collector it started.
+4. Double-click **Install Desktop Shortcut.cmd**, then open **Voltwatch** from the desktop. Close the window to keep recording in the Windows system tray. Enable **Start at sign-in** for automatic startup. Choose **Exit Voltwatch** to stop the desktop collector.
 
 For APC predictive replacement dates, and automatic age-based estimates, see [APC predictive replacement](BATTERY.md#apc-predictive-replacement).
 

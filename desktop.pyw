@@ -14,6 +14,11 @@ from queue import Empty, Queue
 
 from settings import dashboard_port
 
+if os.name == "nt":
+    import windows_tray
+else:
+    windows_tray = None
+
 ROOT = Path(__file__).resolve().parent
 TITLE = "Voltwatch — UPS monitor"
 PORT = dashboard_port()
@@ -72,24 +77,28 @@ def collector(stop, updates):
         while not stop.is_set():
             if process and process.poll() is not None:
                 raise RuntimeError("The local monitor stopped. See desktop-startup.log.")
-            updates.put(json.loads(get_local("/api?hours=1")))
+            try:
+                updates.put(json.loads(get_local("/api?hours=1")))
+            except (OSError, ValueError) as exc:
+                # A slow dashboard should never terminate the recording process.
+                updates.put({"failure": f"Retrying dashboard connection: {exc}"})
             stop.wait(5)
     except Exception as exc:
-        updates.put({"failure": str(exc)})
+        updates.put({"failure": str(exc), "stopped": True})
     finally:
         if process and process.poll() is None:
             process.terminate()
             process.wait()
 
 
-def show_window():
+def show_window(start_hidden=False):
     import tkinter as tk
     from tkinter import ttk
 
     root = tk.Tk()
     root.title(TITLE)
-    root.geometry("590x460")
-    root.minsize(490, 430)
+    root.geometry("600x510")
+    root.minsize(520, 490)
     if os.name == "nt":
         root.iconbitmap(str(ROOT / "voltwatch.ico"))
     main = ttk.Frame(root, padding=20)
@@ -129,6 +138,79 @@ def show_window():
     ttk.Button(main, text="Outage history", command=lambda: webbrowser.open(URL + "#outages")).grid(
         row=7, column=1, sticky="w"
     )
+    commands = Queue()
+    tray = None
+
+    def restore():
+        root.deiconify()
+        root.lift()
+        root.focus_force()
+
+    def close_window():
+        if tray:
+            root.withdraw()
+        else:
+            root.iconify()
+
+    if windows_tray:
+        from tkinter import messagebox
+
+        try:
+            tray = windows_tray.Tray(commands)
+        except OSError:
+            messagebox.showwarning(
+                "Voltwatch",
+                "Tray unavailable. Closing the window will minimize it to the taskbar.",
+                parent=root,
+            )
+        root.protocol("WM_DELETE_WINDOW", close_window)
+        if tray and start_hidden:
+            root.withdraw()
+        try:
+            enabled = windows_tray.starts_at_login()
+        except OSError:
+            enabled = False
+        login = tk.BooleanVar(value=enabled)
+
+        def toggle_login():
+            try:
+                windows_tray.set_login(login.get())
+            except OSError as exc:
+                login.set(not login.get())
+                messagebox.showerror("Cannot update startup setting", str(exc), parent=root)
+
+        ttk.Checkbutton(main, text="Start at sign-in", variable=login, command=toggle_login).grid(
+            row=8, column=0, sticky="w", pady=8
+        )
+        ttk.Button(main, text="Exit Voltwatch", command=root.destroy).grid(
+            row=8, column=1, sticky="w"
+        )
+        hint = ttk.Label(
+            main,
+            text="Closing this window keeps Voltwatch running in the system tray."
+            if tray
+            else "Closing this window minimizes Voltwatch to the taskbar.",
+        )
+        hint.grid(row=9, column=0, columnspan=2, sticky="w")
+
+    def handle_command(command):
+        nonlocal tray
+        if command == "menu" and tray:
+            command = windows_tray.popup(tray.window)
+        if command == "show":
+            restore()
+        elif command == "dashboard":
+            webbrowser.open(URL)
+        elif command == "unavailable" and tray:
+            tray.close()
+            tray = None
+            hint.configure(text="Closing this window minimizes Voltwatch to the taskbar.")
+            restore()
+        elif command == "exit":
+            root.destroy()
+            return False
+        return True
+
     stop, updates = threading.Event(), Queue()
     worker = threading.Thread(target=collector, args=(stop, updates))
     worker.start()
@@ -137,7 +219,11 @@ def show_window():
         nonlocal timer
         try:
             while True:
+                if not commands.empty() and not handle_command(commands.get_nowait()):
+                    return
                 data = updates.get_nowait()
+                if data.get("stopped"):
+                    restore()
                 row = (data.get("rows") or [{}])[-1]
                 model.set(row.get("model") or "Voltwatch")
                 mode.set(
@@ -190,12 +276,16 @@ def show_window():
         root.mainloop()
     finally:
         stop.set()
+        if tray:
+            tray.close()
         worker.join()
 
 
 if __name__ == "__main__":
     try:
         if os.name == "nt":
+            if windows_tray.activate_existing("--tray" in sys.argv):
+                sys.exit(0)
             ui = ctypes.windll.user32
             ui.FindWindowW.restype = ctypes.c_void_p
             handle = ui.FindWindowW("TkTopLevel", TITLE)
@@ -203,7 +293,7 @@ if __name__ == "__main__":
                 ui.ShowWindow(ctypes.c_void_p(handle), 9)
                 ui.SetForegroundWindow(ctypes.c_void_p(handle))
                 sys.exit(0)
-        show_window()
+        show_window("--tray" in sys.argv)
     except Exception as exc:
         if os.name != "nt":
             raise
