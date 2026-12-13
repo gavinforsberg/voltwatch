@@ -28,6 +28,19 @@ OIDS = {
     "manufactured": "1.2.2.0",
     "device_due": "2.2.21.0",
 }
+TESTS = {1: "Passed", 2: "Failed", 3: "Invalid", 4: "In progress"}
+
+
+OPTIONAL = {"runtime_test", "runtime_test_date", "manufactured", "device_due"}
+TEXT_FIELDS = {
+    "model",
+    "serial",
+    "test_date",
+    "replaced",
+    "runtime_test_date",
+    "manufactured",
+    "device_due",
+}
 STATES = {
     2: "On utility",
     3: "On battery",
@@ -63,8 +76,8 @@ async def apc_pack_dates(get_next):
     return [label for _, label in sorted(dates)]
 
 
-async def enrich(row, get_next):
-    if not battery_plan.assess(row, {}, date.today())["due"]:
+async def enrich(row, get_next, planning):
+    if not battery_plan.assess(row, planning, date.today())["due"]:
         dates = await apc_pack_dates(get_next)
         if dates:
             row["pack_due"] = dates

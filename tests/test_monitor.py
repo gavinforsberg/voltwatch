@@ -1,8 +1,11 @@
+import csv
+import io
 import json
 import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from datetime import date
 from http.client import HTTPConnection
 from pathlib import Path
@@ -60,7 +63,7 @@ class HistoryTests(unittest.TestCase):
             rows[12]["serial"] = "b"
             # Remove two minutes to interrupt the second outage.
             del rows[32:34]
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con, con:
                 con.execute("CREATE TABLE samples(t INTEGER PRIMARY KEY,data TEXT NOT NULL)")
                 con.executemany(
                     "INSERT INTO samples VALUES(?,?)", ((r["t"], json.dumps(r)) for r in rows)
@@ -82,6 +85,36 @@ class HistoryTests(unittest.TestCase):
 
 
 class ServerTests(unittest.TestCase):
+    def test_demo_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "unused.sqlite3"
+            with monitor.ThreadingHTTPServer(("127.0.0.1", 0), monitor.Handler) as server:
+                server.state = monitor.State(True, {}, {}, db)
+                for path in ("/api?hours=1", "/export.csv?hours=1"):
+                    thread = threading.Thread(target=server.handle_request)
+                    thread.start()
+                    with closing(
+                        HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                    ) as client:
+                        client.request("GET", path)
+                        with client.getresponse() as response:
+                            body = response.read()
+                    thread.join()
+                    if path.startswith("/api"):
+                        data = json.loads(body)
+                        self.assertTrue(data["demo"])
+                        self.assertEqual(data["count"], 61)
+                    else:
+                        reader = csv.DictReader(io.StringIO(body.decode()))
+                        self.assertEqual(
+                            reader.fieldnames,
+                            ["t", *dict.fromkeys([*monitor.apc.OIDS, *monitor.cyberpower.OIDS])],
+                        )
+                        rows = list(reader)
+                        self.assertEqual(len(rows), 61)
+                        self.assertEqual(rows[0]["serial"], "DEMO-1000")
+            self.assertFalse(db.exists())
+
     def test_live_api(self):
         with tempfile.TemporaryDirectory() as folder:
             db = Path(folder) / "history.sqlite3"
@@ -113,3 +146,47 @@ class ServerTests(unittest.TestCase):
                 finally:
                     server.shutdown()
                     thread.join()
+
+
+class EdgeCases(unittest.TestCase):
+    def test_retention_boundary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "history.sqlite3"
+            history.initialize(db)
+            for t, status in [
+                (0, "On utility"),
+                (60, "On battery"),
+                (120, "On utility"),
+                (120 + 90 * 86400, "On utility"),
+            ]:
+                history.record(db, {"t": t, "status": status})
+            with closing(sqlite3.connect(db)) as con:
+                self.assertEqual(con.execute("SELECT t FROM events").fetchall(), [(120,)])
+                self.assertEqual(con.execute("SELECT min(t) FROM samples").fetchone(), (120,))
+            db.unlink()
+
+    def test_estimated_window(self):
+        for model, expected in [
+            ("Smart-UPS 1000", ["2022-03", "2024-03"]),
+            ("Smart-UPS Lithium Ion", None),
+            ("Smart-UPS SMTL1000", None),
+        ]:
+            with self.subTest(model=model):
+                plan = battery_plan.assess(
+                    {"model": model, "replaced": "2019-03-12"}, {}, date(2025, 1, 1), "apc"
+                )
+                self.assertEqual(plan["estimated_window"], expected)
+                if expected:
+                    self.assertEqual(plan["state"], "Past estimated window")
+
+    def test_single_sample_and_shutdown(self):
+        sample = {"serial": "A", "t": 100, "status": "On battery"}
+        (active,) = summarize([sample], 250)
+        self.assertEqual(active["outcome"], "On battery")
+        self.assertFalse(active["observed_transfer"])
+        self.assertIsNone(active["restored"])
+        (interrupted,) = summarize([sample], 251)
+        self.assertEqual(interrupted["outcome"], "Observation interrupted")
+        newest, previous = summarize([sample, dict(sample, serial="B", t=160)], 160)
+        self.assertEqual(previous["outcome"], "Observation interrupted")
+        self.assertEqual(newest["samples"], 1)

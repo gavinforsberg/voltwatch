@@ -7,6 +7,10 @@ const esc = (value) =>
         c
       ],
   );
+// Interpolate text only. Markup belongs in the literal portions of the template.
+function html(parts, ...values) {
+  return values.reduce((result, value, index) => result + esc(value) + parts[index + 1], parts[0]);
+}
 const fmt = (t) =>
   new Date(t * 1000).toLocaleTimeString([], {
     hour: '2-digit',
@@ -202,7 +206,7 @@ function history() {
     '</section>'
   );
 }
-const pair = (k, v) => '<div><dt>' + k + '</dt><dd>' + esc(v) + '</dd></div>';
+const pair = (key, value) => html`<div><dt>${key}</dt><dd>${value}</dd></div>`;
 function health(r) {
   const alert =
       r.replace === 2 || r.test === 'Failed' || [3, 4, 5].includes(r.battery),
@@ -287,13 +291,7 @@ function events(all) {
       : list
           .map(
             (e) =>
-              '<div class="event"><strong>' +
-              esc(e.name) +
-              '</strong><span>' +
-              esc(e.detail) +
-              '</span><time>' +
-              stamp(e.t) +
-              '</time></div>',
+              html`<div class="event"><strong>${e.name}</strong><span>${e.detail}</span><time>${stamp(e.t)}</time></div>`,
           )
           .join('')) +
     '</section>'

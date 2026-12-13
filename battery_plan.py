@@ -74,7 +74,7 @@ def battery_history(row, settings, today):
     return replaced, original, history, anchor, origin
 
 
-MODEL_INTERVALS = {r"(?<![a-z0-9])CP1000AVRLCDa(?![a-z0-9])": 42}
+MODEL_INTERVALS = {r"(?<![a-z0-9])CP1000AVRLCDa(?![a-z0-9])": ("CP1000AVRLCDa", 42)}
 
 
 def recommendation(row, settings, original, history, anchor):
@@ -108,11 +108,11 @@ def recommendation(row, settings, original, history, anchor):
                 f"Configured planning interval of {months} months",
                 None,
             )
-        for pattern, months in MODEL_INTERVALS.items():
+        for pattern, (model, months) in MODEL_INTERVALS.items():
             if re.search(pattern, str(row.get("model", "")), re.I):
                 return (
                     months_after(anchor, months),
-                    f"CP1000AVRLCDa · {months} months observed in PowerPanel",
+                    f"{model} · {months} months observed in PowerPanel",
                     None,
                 )
     return None, None, None

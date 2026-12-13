@@ -12,6 +12,7 @@ import threading
 import time
 import tomllib
 import webbrowser
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,7 +28,6 @@ from outages import summarize
 from settings import VERSION, dashboard_port
 
 ROOT = Path(__file__).resolve().parent
-TESTS = {1: "Passed", 2: "Failed", 3: "Invalid", 4: "In progress"}
 
 
 def self_test_display(row: dict) -> str | None:
@@ -73,7 +73,14 @@ def sample_demo(t):
 AGENTS = {"apc": "PowerChute", "cyberpower": "PowerPanel Business Local"}
 
 
-async def poll(cfg: dict) -> dict:
+@dataclass
+class PollSession:
+    batching: bool = True
+
+
+async def poll(
+    cfg: dict, *, session: PollSession | None = None, planning: dict | None = None
+) -> dict:
     from pysnmp.hlapi.v3arch.asyncio import (
         CommunityData,
         ContextData,
@@ -122,13 +129,7 @@ async def poll(cfg: dict) -> dict:
                 ObjectType(ObjectIdentity(base + oid)),
                 lookupMib=False,
             )
-            optional = key in (
-                "runtime_test",
-                "runtime_test_date",
-                "manufactured",
-                "device_due",
-                "service_months",
-            )
+            optional = key in profile.OPTIONAL
             if err:
                 if optional and type(err).__name__ == "RequestTimedOut" and row.get("model"):
                     return
@@ -158,15 +159,7 @@ async def poll(cfg: dict) -> dict:
         def store(key, val):
             if val.__class__.__name__ in ("NoSuchObject", "NoSuchInstance", "EndOfMibView"):
                 return
-            if key in (
-                "model",
-                "serial",
-                "test_date",
-                "replaced",
-                "runtime_test_date",
-                "manufactured",
-                "device_due",
-            ):
+            if key in profile.TEXT_FIELDS:
                 # PowerNet DisplayString values may include trailing NUL padding.
                 row[key] = (
                     val.asOctets().decode("ascii", errors="replace").strip("\x00 ")
@@ -177,7 +170,8 @@ async def poll(cfg: dict) -> dict:
                 row[key] = int(val)
 
         fields = list(oids.items())
-        batching = str(cfg.get("version", "3")) == "3"
+        batching = str(cfg.get("version", "3")) == "3" and (session is None or session.batching)
+        batch_failed = False
         for offset in range(0, len(fields), 6):
             group = fields[offset : offset + 6]
             if batching:
@@ -194,6 +188,7 @@ async def poll(cfg: dict) -> dict:
                     for (key, _), (_, value) in zip(group, pairs):
                         store(key, value)
                     continue
+                batch_failed = True
                 batching = False
             for key, oid in group:
                 await read(key, oid)
@@ -225,7 +220,7 @@ async def poll(cfg: dict) -> dict:
                     lookupMib=False,
                 )
 
-            await profile.enrich(row, get_next)
+            await profile.enrich(row, get_next, planning or {})
         if "runtime" in row:
             row["runtime"] = round(row["runtime"] / 6000, 1)
         if "status" in row:
@@ -233,7 +228,10 @@ async def poll(cfg: dict) -> dict:
         if "runtime_test" in row:
             row["runtime_test"] = profile.RUNTIME_RESULTS.get(row["runtime_test"], "Unknown")
         if "test" in row:
-            row["test"] = TESTS.get(row["test"], "Unknown")
+            row["test"] = profile.TESTS.get(row["test"], "Unknown")
+        # Remember a rejected batch only after single reads succeed.
+        if session is not None and batch_failed:
+            session.batching = False
         return row
     finally:
         engine.close_dispatcher()
@@ -254,10 +252,13 @@ class State:
 
 
 def collect(state: State) -> None:
+    session = PollSession()
     deadline = time.monotonic()
     while True:
         try:
-            history.record(state.db, asyncio.run(poll(state.cfg)))
+            history.record(
+                state.db, asyncio.run(poll(state.cfg, session=session, planning=state.planning))
+            )
             state.error = ""
         except (ConnectionError, ModuleNotFoundError) as exc:
             state.error = str(exc)
@@ -276,7 +277,7 @@ def dataset(state, hours):
     if state.demo:
         rows = [sample_demo(t) for t in range(now - hours * 3600, now + 1, max(60, hours * 6))]
     else:
-        with sqlite3.connect(state.db) as con:
+        with closing(sqlite3.connect(state.db)) as con:
             rows = [
                 json.loads(r[0])
                 for r in con.execute(
@@ -297,12 +298,68 @@ def outage_history(state):
     return {"days": days, "episodes": episodes}
 
 
+def export_csv(state: State, hours: int) -> bytes:
+    rows = dataset(state, hours)
+    stream = io.StringIO()
+    writer = csv.DictWriter(
+        stream,
+        fieldnames=["t", *dict.fromkeys([*apc.OIDS, *cyberpower.OIDS])],
+        extrasaction="ignore",
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+    return stream.getvalue().encode()
+
+
+def demo_chart(state: State, hours: int):
+    rows = dataset(state, hours)
+    events = [
+        dict(t=t, name=name, detail=detail)
+        for a, b in zip(rows, rows[1:])
+        for t, name, detail in history.changes(a, b)
+    ][::-1]
+    count = len(rows)
+    points = rows[:: history.chart_step(count)]
+    if rows and points[-1] != rows[-1]:
+        points.append(rows[-1])
+    return points, events, count
+
+
+def dashboard(state: State, hours: int) -> dict:
+    demo, vendor, bundle = state.demo, state.vendor, state.bundle
+    if demo:
+        points, events, count = demo_chart(state, hours)
+    else:
+        points, events, count = history.chart(state.db, int(time.time()) - hours * 3600)
+    latest = points[-1] if points else {}
+    plan = battery_plan.assess(latest, state.planning, date.today(), vendor)
+    schedule = plan["due"] or plan["state"]
+    if plan["estimated_window"]:
+        schedule = " – ".join(plan["estimated_window"]) + " (estimate)"
+    return dict(
+        self_test_display=self_test_display(latest),
+        version=VERSION,
+        replace_display={1: "No", 2: "Yes"}.get(latest.get("replace")),
+        schedule_display=schedule,
+        battery_plan=plan,
+        vendor=vendor,
+        agent=AGENTS[vendor],
+        bundle=bool(bundle and bundle.is_file()),
+        demo=demo,
+        error=state.error,
+        rows=points,
+        events=events,
+        count=count,
+        host="Sample device" if demo else state.cfg.get("host", "127.0.0.1"),
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         from urllib.parse import parse_qs
 
         state = self.server.state
-        demo, vendor, bundle = state.demo, state.vendor, state.bundle
+        demo, bundle = state.demo, state.bundle
         port = self.server.server_port
         hosts = self.headers.get_all("Host", [])
         allowed = {f"localhost:{port}", f"127.0.0.1:{port}"}
@@ -325,57 +382,12 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/outages":
             body = json.dumps(outage_history(state)).encode()
             mime = "application/json"
-        elif url.path in ("/api", "/export.csv"):
-            if url.path == "/export.csv":
-                rows = dataset(state, hours)
-                stream = io.StringIO()
-                writer = csv.DictWriter(
-                    stream,
-                    fieldnames=["t", *dict.fromkeys([*apc.OIDS, *cyberpower.OIDS])],
-                    extrasaction="ignore",
-                )
-                writer.writeheader()
-                writer.writerows(rows)
-                body = stream.getvalue().encode()
-                mime = "text/csv"
-            else:
-                if demo:
-                    rows = dataset(state, hours)
-                    events = [
-                        dict(t=t, name=name, detail=detail)
-                        for a, b in zip(rows, rows[1:])
-                        for t, name, detail in history.changes(a, b)
-                    ][::-1]
-                    count = len(rows)
-                    points = rows[:: max(1, math.ceil(count / 600))]
-                    if rows and points[-1] != rows[-1]:
-                        points.append(rows[-1])
-                else:
-                    points, events, count = history.chart(state.db, int(time.time()) - hours * 3600)
-                latest = points[-1] if points else {}
-                plan = battery_plan.assess(latest, state.planning, date.today(), vendor)
-                schedule = plan["due"] or plan["state"]
-                if plan["estimated_window"]:
-                    schedule = " – ".join(plan["estimated_window"]) + " (estimate)"
-                body = json.dumps(
-                    dict(
-                        self_test_display=self_test_display(latest),
-                        version=VERSION,
-                        replace_display={1: "No", 2: "Yes"}.get(latest.get("replace")),
-                        schedule_display=schedule,
-                        battery_plan=plan,
-                        vendor=vendor,
-                        agent=AGENTS[vendor],
-                        bundle=bool(bundle and bundle.is_file()),
-                        demo=demo,
-                        error=state.error,
-                        rows=points,
-                        events=events,
-                        count=count,
-                        host="Sample device" if demo else state.cfg.get("host", "127.0.0.1"),
-                    )
-                ).encode()
-                mime = "application/json"
+        elif url.path == "/api":
+            body = json.dumps(dashboard(state, hours)).encode()
+            mime = "application/json"
+        elif url.path == "/export.csv":
+            body = export_csv(state, hours)
+            mime = "text/csv"
         elif url.path in ("/", "/app.js", "/style.css", "/ups.webp", "/voltwatch.zip"):
             file = (
                 (ROOT / "index.html")

@@ -22,6 +22,11 @@ OIDS = {
     "manufactured": "1.2.2.0",
     "service_months": "2.1.4.0",
 }
+TESTS = {1: "Passed", 2: "Failed", 3: "Invalid", 4: "In progress"}
+
+
+OPTIONAL = {"runtime_test", "runtime_test_date", "manufactured", "service_months"}
+TEXT_FIELDS = {"model", "serial", "test_date", "replaced", "runtime_test_date", "manufactured"}
 STATES = {
     2: "On utility",
     3: "On battery",
