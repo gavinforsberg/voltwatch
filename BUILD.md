@@ -36,3 +36,7 @@ Download the successful run's two build artifacts and extract their outer GitHub
 sha256sum Voltwatch-Windows-x64-Setup.exe Voltwatch-Mac-Universal.zip > SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
 ```
+
+## Stage a GitHub release
+
+Create a GitHub release draft for the version, using the exact 40-character commit SHA as its target. Push the matching `vX.Y.Z` tag on that commit. After all checks pass, the tag workflow uploads the two tested files and their checksums to the matching draft. Normal branches and pull requests have read-only access. Verify the draft assets and notes before publishing.
