@@ -62,38 +62,46 @@ class DesktopTests(unittest.TestCase):
             stop.wait()
             running.clear()
 
-        def inspect():
-            observations.append((root.state(), running.is_set()))
+        def verify_step():
+            # Wait for Tk and the collector to acknowledge each action. The timer
+            # below is only a deadline, independent of the speed of the runner.
+            index = len(observations)
+            state = root.state()
+            if not running.is_set() or state != expected[index]:
+                root.after(25, verify_step)
+                return
+            observations.append((state, running.is_set()))
+            commands = tray.Tray.call_args.args[0]
+            if index == 1:
+                root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+            elif index == 3:
+                commands.put("exit")
+                return
+            else:
+                commands.put("show")
+            root.after(25, verify_step)
 
-        def close():
-            root.tk.call(root.protocol("WM_DELETE_WINDOW"))
-            inspect()
-            tray.Tray.call_args.args[0].put("show")
+        expected = ["withdrawn", "normal", "withdrawn", "normal"]
+        timed_out = []
 
-        def exit_app():
-            inspect()
-            tray.Tray.call_args.args[0].put("exit")
+        def on_timeout():
+            timed_out.append((root.state(), running.is_set()))
+            root.destroy()
 
         with (
             patch.dict(show.__globals__, windows_tray=tray, collector=collector),
             patch.object(tk, "Tk", return_value=root),
         ):
-            root.after(100, inspect)
-            root.after(150, lambda: tray.Tray.call_args.args[0].put("show"))
-            root.after(600, inspect)
-            root.after(650, close)
-            root.after(1100, exit_app)
-            timeout = root.after(3500, root.destroy)
+            root.after(25, verify_step)
+            timeout = root.after(8000, on_timeout)
             root.bind(
                 "<Destroy>",
                 lambda event: root.after_cancel(timeout) if event.widget is root else None,
                 add="+",
             )
             show(start_hidden=True)
-        self.assertEqual(
-            observations,
-            [("withdrawn", True), ("normal", True), ("withdrawn", True), ("normal", True)],
-        )
+        self.assertFalse(timed_out, f"Desktop stalled after {observations}")
+        self.assertEqual(observations, [(state, True) for state in expected])
         self.assertFalse(running.is_set())
         tray.Tray.return_value.close.assert_called_once()
         tray.set_login.assert_not_called()
