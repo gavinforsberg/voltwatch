@@ -7,6 +7,8 @@ import winreg
 from ctypes import wintypes as w
 from pathlib import Path
 
+from settings import windows_bundle
+
 user = c.WinDLL("user32", use_last_error=True)
 shell = c.WinDLL("shell32", use_last_error=True)
 kernel = c.WinDLL("kernel32", use_last_error=True)
@@ -18,7 +20,9 @@ TASKBAR_CREATED = user.RegisterWindowMessageW("TaskbarCreated")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 ROOT = Path(__file__).resolve().parent
 START_COMMAND = subprocess.list2cmdline(
-    [str(Path(sys.executable).with_name("pythonw.exe")), str(ROOT / "desktop.pyw"), "--tray"]
+    [sys.executable, "--tray"]
+    if windows_bundle()
+    else [str(Path(sys.executable).with_name("pythonw.exe")), str(ROOT / "desktop.pyw"), "--tray"]
 )
 
 

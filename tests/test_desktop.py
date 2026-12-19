@@ -10,6 +10,28 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DesktopTests(unittest.TestCase):
+    def test_missing_tray_does_not_block_recording_at_sign_in(self):
+        import tkinter as tk
+        from tkinter import messagebox
+
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(str(exc))
+        show = runpy.run_path(str(ROOT / "desktop.pyw"))["show_window"]
+        tray, collector = Mock(), Mock()
+        tray.Tray.side_effect = OSError("Explorer not ready")
+        tray.starts_at_login.return_value = True
+        with (
+            patch.dict(show.__globals__, windows_tray=tray, collector=collector),
+            patch.object(tk, "Tk", return_value=root),
+            patch.object(messagebox, "showwarning") as dialog,
+        ):
+            root.after(200, root.destroy)
+            show(start_hidden=True)
+        dialog.assert_not_called()
+        collector.assert_called_once()
+
     def test_mac_close_reopen_and_quit(self):
         root = Mock()
         restore = Mock()

@@ -8,11 +8,12 @@ import sys
 import threading
 import time
 import webbrowser
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from http.client import HTTPConnection
 from pathlib import Path
 from queue import Empty, Queue
 
-from settings import dashboard_port, data_directory
+from settings import dashboard_port, data_directory, prepare_windows_data, windows_bundle
 
 if os.name == "nt":
     import windows_tray
@@ -49,9 +50,31 @@ def existing_monitor():
     return True
 
 
-def subprocess_flags():
-    # The app is read-only. Keep the collector isolated from per-user Python packages.
-    return ["-B", "-s", "-E"] if sys.platform == "darwin" and (ROOT / "python").is_dir() else []
+def monitor_command():
+    if windows_bundle():
+        return [sys.executable, "--monitor"]
+    # Keep the bundled Mac collector isolated from per-user Python packages.
+    isolated = sys.platform == "darwin" and (ROOT / "python").is_dir()
+    flags = ["-B", "-s", "-E"] if isolated else []
+    return [sys.executable, *flags, str(ROOT / "monitor.py")]
+
+
+def run_bundled_monitor():
+    # PyInstaller's windowed bootloader can leave both standard streams unset.
+    # Capture argparse and HTTP server diagnostics in the child itself.
+    del sys.argv[1]
+    with (
+        (data_directory() / "desktop-startup.log").open("w", encoding="utf-8", buffering=1) as log,
+        redirect_stdout(log),
+        redirect_stderr(log),
+    ):
+        try:
+            import monitor
+
+            monitor.main()
+        except Exception as exc:
+            print(f"Monitor startup failed: {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
 
 
 def collector(stop, updates):
@@ -61,9 +84,14 @@ def collector(stop, updates):
             folder = data_directory()
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             log_path = folder / "desktop-startup.log"
-            with log_path.open("w", encoding="utf-8") as log:
+            output = (
+                nullcontext(subprocess.DEVNULL)
+                if windows_bundle()
+                else log_path.open("w", encoding="utf-8")
+            )
+            with output as log:
                 process = subprocess.Popen(
-                    [sys.executable, *subprocess_flags(), str(ROOT / "monitor.py")],
+                    monitor_command(),
                     cwd=folder,
                     stdout=log,
                     stderr=log,
@@ -97,7 +125,9 @@ def collector(stop, updates):
 
 
 THEME_FILE = (
-    data_directory() / "theme" if sys.platform == "darwin" else Path.home() / ".voltwatch-theme"
+    data_directory() / "theme"
+    if sys.platform == "darwin" or windows_bundle()
+    else Path.home() / ".voltwatch-theme"
 )
 
 
@@ -240,11 +270,15 @@ def show_window(start_hidden=False):
     ttk.Label(main, textvariable=status, wraplength=445).grid(
         row=6, column=0, columnspan=2, sticky="w", pady=8
     )
-    button = ttk.Button(main, text="Open full dashboard", command=lambda: webbrowser.open(URL))
-    button.grid(row=7, column=0, sticky="w")
-    ttk.Button(main, text="Outage history", command=lambda: webbrowser.open(URL + "#outages")).grid(
-        row=7, column=1, sticky="w"
+    actions = ttk.Frame(main)
+    actions.grid(row=7, column=0, columnspan=2, sticky="ew")
+    actions.columnconfigure((0, 1), weight=1)
+    ttk.Button(actions, text="Open full dashboard", command=lambda: webbrowser.open(URL)).grid(
+        row=0, column=0, sticky="w"
     )
+    ttk.Button(
+        actions, text="Outage history", command=lambda: webbrowser.open(URL + "#outages")
+    ).grid(row=0, column=1, sticky="w")
     commands = Queue()
     tray = None
 
@@ -262,14 +296,21 @@ def show_window(start_hidden=False):
     if windows_tray:
         from tkinter import messagebox
 
+        def open_folder():
+            try:
+                os.startfile(data_directory())
+            except OSError as exc:
+                messagebox.showerror("Cannot open data folder", str(exc), parent=root)
+
+        ttk.Button(actions, text="Show data folder", command=open_folder).grid(
+            row=0, column=2, sticky="w"
+        )
         try:
             tray = windows_tray.Tray(commands)
         except OSError:
-            messagebox.showwarning(
-                "Voltwatch",
-                "Tray unavailable. Closing the window will minimize it to the taskbar.",
-                parent=root,
-            )
+            # Explorer may still be starting at sign-in. Keep recording without waiting
+            # for the user to dismiss a dialog, and explain the fallback below.
+            tray = None
         root.protocol("WM_DELETE_WINDOW", close_window)
         if tray and start_hidden:
             root.withdraw()
@@ -296,7 +337,7 @@ def show_window(start_hidden=False):
             main,
             text="Closing this window keeps Voltwatch running in the system tray."
             if tray
-            else "Closing this window minimizes Voltwatch to the taskbar.",
+            else "Tray unavailable. Closing this window minimizes Voltwatch to the taskbar.",
         )
         hint.grid(row=9, column=0, columnspan=2, sticky="w")
 
@@ -389,6 +430,11 @@ def show_window(start_hidden=False):
                     if timestamp
                     else ""
                 )
+                if windows_bundle() and data.get("demo"):
+                    updated = (
+                        "For live readings, save a completed example as connection.toml in the "
+                        "data folder, then exit and reopen Voltwatch."
+                    )
                 status.set(
                     "  ·  ".join(filter(None, [updated, data.get("failure") or data.get("error")]))
                 )
@@ -413,19 +459,27 @@ def show_window(start_hidden=False):
         worker.join()
 
 
+def main():
+    if windows_bundle():
+        prepare_windows_data()
+        if sys.argv[1:2] == ["--monitor"]:
+            return run_bundled_monitor()
+    if os.name == "nt":
+        if windows_tray.activate_existing("--tray" in sys.argv):
+            return
+        ui = ctypes.windll.user32
+        ui.FindWindowW.restype = ctypes.c_void_p
+        handle = ui.FindWindowW("TkTopLevel", TITLE)
+        if handle:
+            ui.ShowWindow(ctypes.c_void_p(handle), 9)
+            ui.SetForegroundWindow(ctypes.c_void_p(handle))
+            return
+    show_window("--tray" in sys.argv)
+
+
 if __name__ == "__main__":
     try:
-        if os.name == "nt":
-            if windows_tray.activate_existing("--tray" in sys.argv):
-                sys.exit(0)
-            ui = ctypes.windll.user32
-            ui.FindWindowW.restype = ctypes.c_void_p
-            handle = ui.FindWindowW("TkTopLevel", TITLE)
-            if handle:
-                ui.ShowWindow(ctypes.c_void_p(handle), 9)
-                ui.SetForegroundWindow(ctypes.c_void_p(handle))
-                sys.exit(0)
-        show_window("--tray" in sys.argv)
+        main()
     except Exception as exc:
         if os.name != "nt":
             raise

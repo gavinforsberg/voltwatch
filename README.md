@@ -1,44 +1,36 @@
 # Voltwatch
 
-Voltwatch monitors APC and CyberPower UPS units on Windows and macOS. It records readings locally, tracks outages, and provides a desktop window and browser dashboard.
+Monitor an APC or CyberPower UPS from your desktop. Voltwatch records readings locally, tracks outages, and charts battery charge and estimated runtime. It samples once a minute while running and keeps up to 90 days of history.
 
-## macOS
+## Download Voltwatch 1.2.0
 
-Download the **Apple Silicon** or **Intel** build for macOS 12 or later. Unzip it, drag **Voltwatch.app** to Applications, connect one UPS with a USB data cable, and open Voltwatch. The app includes Python and reads UPS telemetry exposed by macOS. It can also monitor an existing SNMP agent.
+Both downloads include Python and the monitoring libraries.
 
-Close the window to keep recording. Click the Dock icon to reopen it, or use **Quit Voltwatch** to stop. See the [Mac guide](MACOS.md) for installation, available fields, SNMP profiles, and building from source.
+| System | Download | Install |
+| --- | --- | --- |
+| Windows 10/11 x64 | [Windows installer (.exe)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.2.0/Voltwatch-Windows-x64-Setup.exe) | Run Setup, then open **Voltwatch** from Start. |
+| macOS 12+ on Apple Silicon or Intel | [Universal Mac app (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.2.0/Voltwatch-Mac-Universal.zip) | Expand the ZIP in Finder and drag **Voltwatch.app** into **Applications**. |
 
-## CyberPower PowerPanel on Windows
+These builds are unsigned and the Mac app is not notarized. Your operating system may warn or block the first launch. See the [release notes](https://github.com/gavinforsberg/voltwatch/releases/tag/v1.2.0) and [SHA-256 checksums](https://github.com/gavinforsberg/voltwatch/releases/download/v1.2.0/SHA256SUMS.txt).
 
-Follow the [PowerPanel Business Local setup guide](CYBERPOWER.md).
+**Already running Voltwatch from a Windows source folder?** [Move your profile and history](SETUP.md#move-from-a-windows-source-folder) before starting live monitoring in the installed copy. Existing source installations still work.
 
-## APC PowerChute on Windows
+## Connect your UPS
 
-1. Install Python 3.11 or newer with Tk support. Download or clone this repository into a writable folder on the computer running PowerChute.
-2. Verify that PowerChute shows readings from the UPS. In **SNMP Settings**, enable SNMPv3 and create a **Read** profile with **SHA256** authentication and **AES-128** privacy.
-3. Copy `connection.example.toml` to `connection.toml`. Enter the profile's username and both passphrases. On the same computer, the usual SNMP endpoint is `127.0.0.1` on UDP port `161`. PowerChute's HTTPS dashboard uses a separate port.
-4. Double-click **Install Desktop Shortcut.cmd**, then open **Voltwatch** from the desktop. Close the window to keep recording in the Windows system tray. Enable **Start at sign-in** for automatic startup. Choose **Exit Voltwatch** to stop the desktop collector.
+- **Windows with APC** — [Set up PowerChute Serial Shutdown](SETUP.md#connect-to-powerchute) for read-only SNMPv3 access.
+- **Windows with CyberPower** — [Set up PowerPanel Business Local](CYBERPOWER.md) for read-only SNMPv3 access.
+- **macOS** — Connect one supported UPS via a USB data cable and launch Voltwatch. The [Mac guide](MACOS.md) covers available readings and optional SNMP profiles.
 
-For APC predictive replacement dates, and automatic age-based estimates, see [APC predictive replacement](BATTERY.md#apc-predictive-replacement).
+The Windows app shows sample readings until you add a profile. Use **Show data folder** to find the example files. Keep your private `connection.toml` and history databases out of Git.
 
-Select **Open full dashboard** for charts, self-test results, event history, and CSV export. Connection details, alternate launch commands, and troubleshooting are in the [setup guide](SETUP.md).
+## Monitor in the background
 
-## Try the dashboard with sample readings
+Close the window to keep recording. Reopen Voltwatch from the Windows tray or the Mac Dock. Choose **Exit Voltwatch** on Windows or **Quit Voltwatch** on macOS to stop the app and its collector. Recording pauses during sleep and while signed out.
 
-From the source folder, run this command with Python 3.11 or newer to select demo mode explicitly.
+Select **Open full dashboard** for charts, event history, and CSV export. Under **Battery health**, compare runtime estimates at similar loads, review available self-test results, and check the [battery replacement schedule](BATTERY.md). A full charge alone cannot establish remaining battery life. Available measurements depend on the device and connection. Voltwatch only reads telemetry. Configure automatic shutdown in the operating system or vendor software.
 
-```sh
-python monitor.py --demo --open
-```
+## Run from source
 
-The dashboard opens at http://127.0.0.1:8765 and displays **Demo mode**. A configured live monitor reports collection errors if PowerChute becomes unreachable.
+Use Python 3.11 or newer with Tk. See the [Windows source setup](SETUP.md#run-from-source) or [Mac guide](MACOS.md#run-or-build-from-source). To try the dashboard with sample readings, run `python monitor.py --demo --open` from the checkout.
 
-## Assess battery health
-
-Compare runtime estimates at similar loads and charge levels over time. Review self-test results, the replacement indicator, battery voltage, and internal temperature alongside those trends. Available fields depend on UPS model and firmware. A full charge reading alone cannot establish remaining battery life.
-
-The collector samples approximately every minute while running and retains up to 90 days in `history.sqlite3` for SNMP or `usb-history.sqlite3` for Mac USB. The event log shows changes observed between samples. Keep the live configuration and history in your local installation.
-
-## Development checks
-
-Run `python -m unittest discover -s tests` from the repository root. Install the normal SNMP requirements to include polling tests. Run `ruff check .` and `ruff format --check .` for Python style checks.
+Install the SNMP dependencies with `python -m pip install -r requirements.txt`. Run `python -m unittest discover -s tests`, `ruff check .` and `ruff format --check .` for the development checks. See [Building the desktop downloads](BUILD.md) for packaging and installer tests.

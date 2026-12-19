@@ -1,46 +1,47 @@
-# Voltwatch for a USB-connected Smart-UPS
+# Windows setup
 
-Run Voltwatch on the computer attached to the UPS. PowerChute Serial Shutdown reads the USB device and answers local SNMP queries. Voltwatch stores a sample approximately every minute while its launcher is running. The web dashboard opens at http://127.0.0.1:8765.
+## Install Voltwatch
 
-## Windows desktop app
+Run the [Windows x64 installer](https://github.com/gavinforsberg/voltwatch/releases/download/v1.2.0/Voltwatch-Windows-x64-Setup.exe) and open **Voltwatch** from Start. Setup installs the app for your account under `%LOCALAPPDATA%\Programs\Voltwatch`. Python and the SNMP libraries are included.
 
-Extract the update into the folder holding your working connection.toml. Double-click **Install Desktop Shortcut.cmd** once. Then open **Voltwatch** from your Windows desktop. The shortcut uses your installed Python environment and the local configuration and history in that folder. Keep the folder in place.
+Choose **Show data folder** to open `%LOCALAPPDATA%\Voltwatch`. This folder holds your connection profile, example files, logs and history. Until you add `connection.toml`, the Windows app displays **Demo mode** with sample readings.
 
-The desktop window shows current readings. **Open full dashboard** opens history, diagnostics, events, and CSV export in your browser. On Windows, click **X** to hide the desktop window and keep recording. Click the Voltwatch icon near the clock (check the hidden icons arrow) or use the desktop shortcut to reopen the window. Right-click the icon for **Open dashboard** or **Exit Voltwatch**. Exit stops the collector started by this window. Use Exit before applying updates.
+For a new installation, follow [APC PowerChute](#connect-to-powerchute) below or [CyberPower PowerPanel](CYBERPOWER.md). The vendor software communicates with the USB device. Voltwatch reads the vendor's local SNMP agent.
 
-Select **Start at sign-in** to launch quietly in the tray when you sign into Windows. Clear it to disable automatic startup. The setting applies to your Windows account and uses the current installation path. Recording continues with the screen locked while the computer is awake. Sleep, shutdown, and signing out interrupt collection.
+## Move from a Windows source folder
 
-If a monitor was already running in PowerShell, the window connects to it and leaves its lifecycle with PowerShell.
+1. If the old app starts at sign-in, clear **Start at sign-in** in that copy. Choose **Exit Voltwatch** in the tray, then stop any separate collector running in a console. Closing the window alone leaves the collector running.
+2. Install the new app and use **Show data folder**. Choose **Exit Voltwatch** again before copying files.
+3. Copy `connection.toml` and, if present, `history.sqlite3` from your existing Voltwatch folder into `%LOCALAPPDATA%\Voltwatch`. Keep the originals as a backup. If you already have live files in the destination, back them up first. Voltwatch does not merge databases.
+4. Open **Voltwatch** from Start. Check the model, live readings and history. Enable **Start at sign-in** on this copy if desired.
+
+Future installer updates reuse this data folder. Exit the app before updating. Uninstalling leaves the data folder in place, including any saved SNMP credentials. Remove it yourself only when you no longer need the data.
 
 ## Connect to PowerChute
 
-1. Extract the entire ZIP into a writable folder in your personal account. Install Python 3.11 or newer if needed.
-2. Open your installed PowerChute Serial Shutdown Agent and confirm it shows current UPS readings. In **SNMP Settings**, select **Enable SNMPv3 access** and **Add Profile**.
-3. Enter a username such as `voltwatch`, choose **SHA-256** authentication and **AES-128** privacy, and enter the two passphrases. Set **Access Type** to **Read** and apply.
-4. Copy `connection.example.toml` to `connection.toml` in the extracted folder. Enter the same username and passphrases. Use the local PowerChute agent address and UDP port (defaults 127.0.0.1 and 161). Keep this file private.
-5. On Windows, double-click **Start Voltwatch.cmd**. Alternatively, run `python3 .\start.py` from PowerShell in this folder. The launcher prints the selected interpreter and the step that failed if startup stops. It creates a Python environment and installs the SNMP libraries on the first live run. Keep the window open while collecting history. Close the window to stop Voltwatch.
+1. Confirm that PowerChute Serial Shutdown displays current UPS readings. Under **SNMP Settings**, enable **SNMPv3 access** and choose **Add Profile**.
+2. Use a username such as `voltwatch`, **SHA-256** authentication, **AES-128** privacy and **Read** access. Choose two separate passphrases accepted by PowerChute. Apply the settings.
+3. In the Voltwatch data folder, copy `connection.example.toml` to `connection.toml`. Enter the same username and passphrases, keeping the quotes in TOML. The usual local SNMP endpoint is `127.0.0.1` on UDP port `161`. The PowerChute web console uses a different port.
+4. Exit and reopen Voltwatch. Choose **Open full dashboard → Connection** to check the source and compare the live readings with PowerChute.
 
-On Linux or macOS, use the following from the extracted folder.
+For older agents limited to SNMPv1, restrict a read-only profile to `127.0.0.1`. Set `version = "1"` and add the matching `community` in the existing `[snmp]` section. SNMPv1 does not encrypt the community string.
 
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python monitor.py --open
-```
+## Background recording
 
-The dashboard displays **Local monitor** in live mode. With no connection.toml it opens in **Demo mode** with generated sample readings. Live connection failures appear on screen. Verify the credentials, access type, SNMP port and PowerChute's own USB status if collection fails. Restart Voltwatch after editing the file.
+Click **X** to hide the window and keep recording. Click the tray icon near the clock to reopen the window, or right-click it for **Open dashboard** or **Exit Voltwatch**. Enable **Start at sign-in** for automatic recording. Recording continues with the screen locked while the computer is awake.
 
-If your PowerChute version only offers compatible access through SNMPv1, configure a Read profile restricted to NMS 127.0.0.1. In connection.toml set version to "1" and add a community field containing that profile's community name.
+The desktop connects to an existing Voltwatch monitor if one is running. Stop a separately started monitor in its original console. The dashboard defaults to http://127.0.0.1:8765. The app and collector honor `VOLTWATCH_PORT`. Startup errors appear in `desktop-startup.log` and unexpected collection errors in `voltwatch.log`.
+
+## Run from source
+
+Install Python 3.11 or newer with Tk and extract or clone the repository into a writable folder. For this installation, keep `connection.toml` and `history.sqlite3` beside `monitor.py`. Configure your profile first, then double-click **Install Desktop Shortcut.cmd**. The launcher creates a local Python environment and installs SNMP dependencies for live use.
+
+For the browser dashboard alone, double-click **Start Voltwatch.cmd** or run `python .\start.py` from PowerShell. Keep the console open to continue recording.
 
 ## Read the battery history
 
-Use **Battery health** to review the last reported self-test, test date, replacement indicator, battery bus voltage, internal temperature and recorded replacement date. Each field depends on model and firmware support. The date of replacement is maintained in PowerChute and can be incorrect if a battery change was never recorded.
+Use **Battery health** to review the last self-test and date, replacement indicator, battery voltage, internal temperature and recorded replacement date. Each field depends on model and firmware support. Check the recorded battery date after replacing a battery.
 
-Track estimated runtime at similar loads and charge levels across weeks. A full charge alone gives no measurement of the battery's remaining capacity or service life. Voltwatch issues GET queries only. Tests and shutdown settings stay under PowerChute's control.
+Chart and CSV ranges end at the current time. CSV timestamps are Unix seconds. The event log lists transitions between sampled readings, so events shorter than a collection interval can be missed. A stale-data banner identifies an interrupted connection.
 
-History stays in history.sqlite3 in the extracted folder for up to 90 days. Chart and CSV ranges end at the current time. CSV timestamps are Unix seconds. The event log lists transitions between sampled readings, so events shorter than a collection interval can be missed. A stale-data banner identifies an interrupted connection.
-
-Reference: Schneider Electric, PowerChute Serial Shutdown Agent User Guide, SNMP Settings and SNMP Data Points.
-https://resource.fs.com/mall/resource/powerchute-serial-shutdown-installation-guide.pdf
-
-The desktop shortcut and collector both read the optional `VOLTWATCH_PORT` environment variable for the dashboard port. The standalone collector also accepts `--port`. Startup errors appear in `desktop-startup.log`. Unexpected collection errors are recorded in `voltwatch.log` with two rotating backups.
+[Schneider Electric PowerChute Serial Shutdown Agent User Guide](https://resource.fs.com/mall/resource/powerchute-serial-shutdown-installation-guide.pdf)

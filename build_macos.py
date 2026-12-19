@@ -1,6 +1,7 @@
 """Build an unsigned, self-contained Voltwatch.app ZIP with Python 3.12+, pip and zstd.
 
 Example: python build_macos.py arm64 --output dist/Voltwatch-arm64.zip
+Combine tested builds: python build_macos.py universal --arm64 arm.zip --x86_64 intel.zip
 For an offline build, pass --runtime path/to/archive.tar.zst and --wheels path/to/wheels.
 """
 
@@ -15,7 +16,7 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from settings import VERSION
 
@@ -42,14 +43,26 @@ SOURCES = (
     "style.css",
     "ups.webp",
 )
+CONTENTS = "Voltwatch.app/Contents/"
+RESOURCES = CONTENTS + "Resources/"
+PYTHON = RESOURCES + "python/"
 LAUNCHER = """#!/bin/sh
 set -eu
 cd "$(dirname "$0")/../Resources"
-export TCL_LIBRARY="$PWD/python/lib/tcl9.0"
-export TK_LIBRARY="$PWD/python/lib/tk9.0"
+runtime="$PWD/python"
+if [ -d "$runtime/arm64" ]; then
+    cpu=$(/usr/bin/uname -m)
+    # A shell running under Rosetta reports x86_64 on an Apple Silicon Mac.
+    if [ "$cpu" = x86_64 ] && [ "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+        cpu=arm64
+    fi
+    runtime="$runtime/$cpu"
+fi
+export TCL_LIBRARY="$runtime/lib/tcl9.0"
+export TK_LIBRARY="$runtime/lib/tk9.0"
 export PYTHONNOUSERSITE=1
 export PYTHONDONTWRITEBYTECODE=1
-exec "$PWD/python/bin/python3.13" -B -E -s "$PWD/desktop.pyw" "$@"
+exec "$runtime/bin/python3.13" -B -E -s "$PWD/desktop.pyw" "$@"
 """
 
 
@@ -137,20 +150,64 @@ def install_packages(arch: str, wheels: Path | None, target: Path, work: Path) -
     subprocess.run(command, check=True)
 
 
-def write_zip(contents: Path, output: Path) -> None:
+def add_file(bundle: zipfile.ZipFile, name: str, data: bytes) -> None:
     # Stable timestamps and explicit Unix file modes survive building on a different OS.
+    path = PurePosixPath(name)
+    info = zipfile.ZipInfo(name)
+    info.create_system = 3
+    executable = path.name in {"Voltwatch", "python3.13"} or path.suffix in {".so", ".dylib"}
+    info.external_attr = (0o100755 if executable else 0o100644) << 16
+    bundle.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+
+
+def write_zip(contents: Path, output: Path) -> None:
     with zipfile.ZipFile(output, "w") as bundle:
         for path in sorted(contents.rglob("*")):
             if path.is_symlink() or not path.is_file():
                 continue
-            info = zipfile.ZipInfo(path.relative_to(contents.parent.parent).as_posix())
-            info.create_system = 3
-            executable = path.name in {"Voltwatch", "python3.13"} or path.suffix in {
-                ".so",
-                ".dylib",
-            }
-            info.external_attr = (0o100755 if executable else 0o100644) << 16
-            bundle.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+            add_file(bundle, path.relative_to(contents.parent.parent).as_posix(), path.read_bytes())
+
+
+def copy_runtime(bundle: zipfile.ZipFile, source: zipfile.ZipFile, arch: str) -> None:
+    # The pinned standalone Python executable is a little-endian, 64-bit thin Mach-O.
+    cpu = {"arm64": 0x0100000C, "x86_64": 0x01000007}[arch]
+    with source.open(PYTHON + "bin/python3.13") as executable:
+        if executable.read(8) != struct.pack("<II", 0xFEEDFACF, cpu):
+            raise ValueError(f"Expected the {arch} Python runtime in {source.filename}")
+    for required in ("lib/tcl9.0/init.tcl", "lib/tk9.0/tk.tcl", "lib/python3.13/os.py"):
+        source.getinfo(PYTHON + required)
+    for entry in source.infolist():
+        if not entry.filename.startswith(PYTHON) or entry.is_dir():
+            continue
+        name = entry.filename.removeprefix(PYTHON)
+        if "\\" in name or any(part in {"", ".", ".."} for part in name.split("/")):
+            raise ValueError(f"Invalid runtime path: {name}")
+        add_file(bundle, f"{PYTHON}{arch}/{name}", source.read(entry))
+
+
+def combine(arm64: Path, x86_64: Path, output: Path) -> None:
+    """Keep each tested runtime and its native libraries intact in one app."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+        result = Path(folder) / "Voltwatch.zip"
+        with (
+            zipfile.ZipFile(arm64) as arm,
+            zipfile.ZipFile(x86_64) as intel,
+            zipfile.ZipFile(result, "w") as bundle,
+        ):
+            plist = CONTENTS + "Info.plist"
+            if plistlib.loads(arm.read(plist))["CFBundleShortVersionString"] != VERSION:
+                raise ValueError(f"Expected Voltwatch {VERSION} input archives.")
+            shared = [RESOURCES + name for name in (*SOURCES, "Voltwatch.icns")]
+            for name in [plist, *shared]:
+                data = arm.read(name)
+                if data != intel.read(name):
+                    raise ValueError(f"Mac builds disagree on {name}")
+                add_file(bundle, name, data)
+            add_file(bundle, CONTENTS + "MacOS/Voltwatch", LAUNCHER.encode())
+            copy_runtime(bundle, arm, "arm64")
+            copy_runtime(bundle, intel, "x86_64")
+        result.replace(output)
 
 
 def build(arch: str, archive: Path | None, wheels: Path | None, output: Path) -> None:
@@ -187,13 +244,23 @@ def build(arch: str, archive: Path | None, wheels: Path | None, output: Path) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arch", choices=RUNTIMES)
+    parser.add_argument("arch", choices=[*RUNTIMES, "universal"])
     parser.add_argument("--runtime", type=Path, help="Use a downloaded, pinned CPython archive")
     parser.add_argument("--wheels", type=Path, help="Use local wheels instead of PyPI")
+    parser.add_argument("--arm64", type=Path, help="Apple Silicon app ZIP for universal build")
+    parser.add_argument("--x86_64", type=Path, help="Intel app ZIP for universal build")
     parser.add_argument("--output", type=Path, help="Output ZIP path")
     args = parser.parse_args()
-    output = args.output or Path("dist") / f"Voltwatch-{VERSION}-macOS-{args.arch}.zip"
-    build(args.arch, args.runtime, args.wheels, output)
+    if args.arch == "universal":
+        if not (args.arm64 and args.x86_64) or args.runtime or args.wheels:
+            parser.error("For universal builds, supply --arm64 and --x86_64 app ZIPs.")
+        output = args.output or Path("dist/Voltwatch-Mac-Universal.zip")
+        combine(args.arm64, args.x86_64, output)
+    else:
+        if args.arm64 or args.x86_64:
+            parser.error("--arm64 and --x86_64 are only used with universal builds.")
+        output = args.output or Path("dist") / f"Voltwatch-{VERSION}-macOS-{args.arch}.zip"
+        build(args.arch, args.runtime, args.wheels, output)
     print(output)
 
 

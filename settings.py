@@ -5,6 +5,11 @@ import sys
 from pathlib import Path
 
 VERSION = "1.2.0"
+ROOT = Path(__file__).resolve().parent
+
+
+def windows_bundle() -> bool:
+    return sys.platform == "win32" and bool(getattr(sys, "frozen", False))
 
 
 def dashboard_port() -> int:
@@ -18,14 +23,33 @@ def dashboard_port() -> int:
 
 
 def data_directory() -> Path:
-    """Keep writable Mac data outside the app, including when macOS relocates a download."""
+    """Store personal data separately from replaceable application files."""
+    if windows_bundle():
+        local = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+        return Path(local) / "Voltwatch"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Voltwatch"
-    return Path(__file__).resolve().parent
+    return ROOT
 
 
 def default_config() -> Path:
-    local = Path(__file__).resolve().parent / "connection.toml"
     profile = data_directory() / "connection.toml"
-    # Honor existing source installations with a profile beside monitor.py.
-    return local if local.is_file() and not profile.exists() else profile
+    # Only Mac source installs may have an older profile alongside monitor.py.
+    if sys.platform == "darwin" and not profile.exists():
+        local = ROOT / "connection.toml"
+        if local.is_file():
+            return local
+    return profile
+
+
+def prepare_windows_data() -> None:
+    """Offer sample profiles on first launch without replacing an edited example."""
+    folder = data_directory()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in ("connection.example.toml", "connection.cyberpower.example.toml"):
+        template = (ROOT / name).read_bytes()
+        try:
+            with (folder / name).open("xb") as output:
+                output.write(template)
+        except FileExistsError:
+            pass

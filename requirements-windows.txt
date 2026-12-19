@@ -1,0 +1,5 @@
+# Windows installer build only, using 64-bit CPython 3.13 with Tk.
+-r requirements.txt
+cryptography==51.0.1
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

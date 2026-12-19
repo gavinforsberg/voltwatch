@@ -20,7 +20,7 @@ Two independently generated 20-character alphanumeric keys meet the length requi
 
 ### Connect Voltwatch
 
-1. Install Python 3.11 or newer with Tk support. In the Voltwatch folder, copy `connection.cyberpower.example.toml` to `connection.toml` for a new installation. For an existing installation, edit the existing `[snmp]` section and keep one entry per key.
+1. [Install Voltwatch](SETUP.md#install-voltwatch), launch the app and choose **Show data folder**. In that folder, copy `connection.cyberpower.example.toml` to `connection.toml` for a new installation. For an existing installation, edit the existing `[snmp]` section and keep one entry per key.
 2. Match the profile settings below. Replace both placeholders with the keys you saved in PowerPanel, retaining the straight quotes in TOML. Set `port` to the SNMP Local Port you verified above.
 
 ```toml
@@ -35,9 +35,9 @@ auth_password = 'YOUR_AUTHENTICATION_KEY'
 privacy_password = 'YOUR_PRIVACY_KEY'
 ```
 
-3. Double-click **Install Desktop Shortcut.cmd** after saving the config. It installs the live-monitor dependencies. Launch **Voltwatch**, open the full dashboard, and select **Connection**. Confirm it shows **PowerPanel Business Local**, then compare the latest charge and input voltage with PowerPanel. Restart Voltwatch after changing the config.
+3. Save the file, choose **Exit Voltwatch** in the tray and reopen **Voltwatch** from Start. Then open the full dashboard, and select **Connection**. Confirm it shows **PowerPanel Business Local**, then compare the latest charge and input voltage with PowerPanel. Restart Voltwatch after changing the config.
 
-If the dashboard shows **Demo mode**, check that the file beside `monitor.py` is named exactly `connection.toml`. For a timeout, check the profile IP, username, both keys, and the UDP listener. On Windows, `Get-NetUDPEndpoint -LocalPort 161` shows which process owns the default port. Use the configured port if it differs. Keep the live configuration and battery history out of commits.
+If the dashboard shows **Demo mode**, check that the file in `%LOCALAPPDATA%\Voltwatch` is named exactly `connection.toml`. If you [run from source](SETUP.md#run-from-source), the file belongs beside `monitor.py` instead. For a timeout, check the profile IP, username, both keys, and the UDP listener. On Windows, `Get-NetUDPEndpoint -LocalPort 161` shows which process owns the default port. Use the configured port if it differs. Keep the live configuration and battery history out of commits.
 
 PowerPanel documents these fields in the *PowerPanel Business User’s Manual*, under **Local – SNMP Settings**. [CyberPower manuals and downloads](https://www.cyberpower.com/global/en/product/sku/powerpanel_business_for_windows#downloads)
 

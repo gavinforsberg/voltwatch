@@ -10,6 +10,6 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 
-# macOS Finder metadata and local application builds
+# Finder metadata and local application builds
 .DS_Store
 /dist/
