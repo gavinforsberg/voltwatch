@@ -1,8 +1,16 @@
 # Voltwatch
 
-Voltwatch is a local desktop and browser monitor for APC Smart-UPS and CyberPower devices connected by USB to a computer running PowerChute Serial Shutdown or PowerPanel Business Local. Each vendor agent provides SNMP telemetry and manages shutdowns. Voltwatch records the readings locally in SQLite.
+Voltwatch monitors APC and CyberPower UPS units on Windows and macOS. It records readings locally, tracks outages, and provides a desktop window and browser dashboard.
 
-For a CyberPower USB installation, follow the [PowerPanel Business Local setup guide](CYBERPOWER.md).
+## macOS
+
+Download the **Apple Silicon** or **Intel** build for macOS 12 or later. Unzip it, drag **Voltwatch.app** to Applications, connect one UPS with a USB data cable, and open Voltwatch. The app includes Python and reads UPS telemetry exposed by macOS. It can also monitor an existing SNMP agent.
+
+Close the window to keep recording. Click the Dock icon to reopen it, or use **Quit Voltwatch** to stop. See the [Mac guide](MACOS.md) for installation, available fields, SNMP profiles, and building from source.
+
+## CyberPower PowerPanel on Windows
+
+Follow the [PowerPanel Business Local setup guide](CYBERPOWER.md).
 
 ## APC PowerChute on Windows
 
@@ -17,10 +25,10 @@ Select **Open full dashboard** for charts, self-test results, event history, and
 
 ## Try the dashboard with sample readings
 
-From a fresh checkout without a connection.toml file, run the following using Python 3.11 or newer.
+From the source folder, run this command with Python 3.11 or newer to select demo mode explicitly.
 
 ```sh
-python monitor.py --open
+python monitor.py --demo --open
 ```
 
 The dashboard opens at http://127.0.0.1:8765 and displays **Demo mode**. A configured live monitor reports collection errors if PowerChute becomes unreachable.
@@ -29,7 +37,7 @@ The dashboard opens at http://127.0.0.1:8765 and displays **Demo mode**. A confi
 
 Compare runtime estimates at similar loads and charge levels over time. Review self-test results, the replacement indicator, battery voltage, and internal temperature alongside those trends. Available fields depend on UPS model and firmware. A full charge reading alone cannot establish remaining battery life.
 
-The collector samples approximately every minute while running and retains up to 90 days in `history.sqlite3`. The event log shows changes observed between samples. Keep the live configuration and history in your local installation.
+The collector samples approximately every minute while running and retains up to 90 days in `history.sqlite3` for SNMP or `usb-history.sqlite3` for Mac USB. The event log shows changes observed between samples. Keep the live configuration and history in your local installation.
 
 ## Development checks
 

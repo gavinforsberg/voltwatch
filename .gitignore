@@ -9,3 +9,7 @@ __pycache__/
 *.log.[0-9]*
 .ruff_cache/
 .pytest_cache/
+
+# macOS Finder metadata and local application builds
+.DS_Store
+/dist/

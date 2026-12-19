@@ -10,6 +10,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DesktopTests(unittest.TestCase):
+    def test_mac_close_reopen_and_quit(self):
+        root = Mock()
+        restore = Mock()
+        setup = runpy.run_path(str(ROOT / "desktop.pyw"))["mac_window"]
+        setup(root, restore)
+        root.protocol.assert_called_once_with("WM_DELETE_WINDOW", root.withdraw)
+        commands = dict(c.args for c in root.createcommand.call_args_list)
+        commands["::tk::mac::ReopenApplication"]()
+        restore.assert_called_once()
+        commands["::tk::mac::Quit"]()
+        root.destroy.assert_called_once()
+
     def test_close_restore_exit(self):
         import tkinter as tk
 

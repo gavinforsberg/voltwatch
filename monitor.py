@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import sqlite3
+import sys
 import threading
 import time
 import tomllib
@@ -24,8 +25,9 @@ import apc
 import battery_plan
 import cyberpower
 import history
+import macos_ups
 from outages import summarize
-from settings import VERSION, dashboard_port
+from settings import VERSION, dashboard_port, data_directory, default_config
 
 ROOT = Path(__file__).resolve().parent
 
@@ -70,7 +72,7 @@ def sample_demo(t):
     )
 
 
-AGENTS = {"apc": "PowerChute", "cyberpower": "PowerPanel Business Local"}
+AGENTS = {"apc": "PowerChute", "cyberpower": "PowerPanel Business Local", "macos": "macOS USB"}
 
 
 @dataclass
@@ -245,10 +247,11 @@ class State:
     db: Path
     bundle: Path | None = None
     error: str = ""
+    native_usb: bool = False
 
     @property
     def vendor(self):
-        return self.cfg.get("vendor", "apc")
+        return "macos" if self.native_usb else self.cfg.get("vendor", "apc")
 
 
 def collect(state: State) -> None:
@@ -256,9 +259,11 @@ def collect(state: State) -> None:
     deadline = time.monotonic()
     while True:
         try:
-            history.record(
-                state.db, asyncio.run(poll(state.cfg, session=session, planning=state.planning))
-            )
+            if state.native_usb:
+                row = macos_ups.poll()
+            else:
+                row = asyncio.run(poll(state.cfg, session=session, planning=state.planning))
+            history.record(state.db, row)
             state.error = ""
         except (ConnectionError, ModuleNotFoundError) as exc:
             state.error = str(exc)
@@ -301,9 +306,12 @@ def outage_history(state):
 def export_csv(state: State, hours: int) -> bytes:
     rows = dataset(state, hours)
     stream = io.StringIO()
+    fields = ["t", *dict.fromkeys([*apc.OIDS, *cyberpower.OIDS])]
+    if state.native_usb:
+        fields.extend(["manufacturer", "charging", "source_voltage"])
     writer = csv.DictWriter(
         stream,
-        fieldnames=["t", *dict.fromkeys([*apc.OIDS, *cyberpower.OIDS])],
+        fieldnames=fields,
         extrasaction="ignore",
     )
     writer.writeheader()
@@ -332,7 +340,12 @@ def dashboard(state: State, hours: int) -> dict:
     else:
         points, events, count = history.chart(state.db, int(time.time()) - hours * 3600)
     latest = points[-1] if points else {}
-    plan = battery_plan.assess(latest, state.planning, date.today(), vendor)
+    plan_vendor = vendor
+    if state.native_usb and (
+        latest.get("manufacturer") == "APC" or "smart-ups" in latest.get("model", "").lower()
+    ):
+        plan_vendor = "apc"
+    plan = battery_plan.assess(latest, state.planning, date.today(), plan_vendor)
     schedule = plan["due"] or plan["state"]
     if plan["estimated_window"]:
         schedule = " – ".join(plan["estimated_window"]) + " (estimate)"
@@ -350,7 +363,11 @@ def dashboard(state: State, hours: int) -> dict:
         rows=points,
         events=events,
         count=count,
-        host="Sample device" if demo else state.cfg.get("host", "127.0.0.1"),
+        host="Sample device"
+        if demo
+        else "This Mac"
+        if state.native_usb
+        else state.cfg.get("host", "127.0.0.1"),
     )
 
 
@@ -465,39 +482,62 @@ class CollectorFormatter(logging.Formatter):
         return message
 
 
+def load_state(config_path: Path | None, demo: bool, bundle: Path | None) -> State:
+    directory = data_directory()
+    path = config_path or default_config()
+    if not demo and config_path and not path.is_file():
+        raise ValueError(f"Configuration file not found: {path}")
+    if demo or (not path.exists() and sys.platform != "darwin"):
+        return State(True, {}, {}, directory / "history.sqlite3", bundle)
+    config = tomllib.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    planning = config.get("battery", {})
+    battery_plan.validate(planning)
+    if sys.platform == "darwin" and config.keys() <= {"battery"}:
+        return State(
+            False, {}, planning, directory / "usb-history.sqlite3", bundle, native_usb=True
+        )
+    cfg = config.get("snmp")
+    validate_snmp(cfg)
+    # Source installs on a Mac may already have a local SNMP history.
+    if (
+        sys.platform == "darwin"
+        and path == ROOT / "connection.toml"
+        and (ROOT / "history.sqlite3").exists()
+    ):
+        directory = ROOT
+    return State(False, cfg, planning, directory / "history.sqlite3", bundle)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--bind", default="127.0.0.1")
     p.add_argument("--port", type=int, default=dashboard_port())
-    p.add_argument("--config", type=Path, default=ROOT / "connection.toml")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--config", type=Path)
+    source.add_argument("--demo", action="store_true", help="Use simulated readings")
     p.add_argument("--open", action="store_true")
     p.add_argument("--bundle", type=Path, help="Optional downloadable Voltwatch ZIP")
     args = p.parse_args()
-    demo = not args.config.exists()
     try:
-        config = {} if demo else tomllib.loads(args.config.read_text(encoding="utf-8-sig"))
-        cfg = {} if demo else config.get("snmp")
-        if not demo:
-            validate_snmp(cfg)
-        planning = config.get("battery", {})
-        battery_plan.validate(planning)
+        state = load_state(args.config, args.demo, args.bundle)
+        if not state.demo:
+            state.db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     except (ValueError, OSError) as exc:
         p.error(str(exc))
-    if not demo and args.bind != "127.0.0.1":
+    if not state.demo and args.bind != "127.0.0.1":
         p.error("Use the loopback address for live telemetry.")
-    state = State(demo, cfg, planning, ROOT / "history.sqlite3", args.bundle)
     server = ThreadingHTTPServer((args.bind, args.port), Handler)
     server.state = state
-    if not demo:
+    if not state.demo:
         log = RotatingFileHandler(
-            ROOT / "voltwatch.log", maxBytes=500_000, backupCount=2, encoding="utf-8"
+            state.db.parent / "voltwatch.log", maxBytes=500_000, backupCount=2, encoding="utf-8"
         )
-        log.setFormatter(CollectorFormatter(cfg))
+        log.setFormatter(CollectorFormatter(state.cfg))
         logging.getLogger("voltwatch").addHandler(log)
         history.initialize(state.db)
         threading.Thread(target=collect, args=(state,), daemon=True).start()
     print(
-        f"Voltwatch at http://{args.bind}:{args.port} ({'demo' if demo else AGENTS[state.vendor]})",
+        f"Voltwatch at http://{args.bind}:{args.port} ({'demo' if state.demo else AGENTS[state.vendor]})",
         flush=True,
     )
     if args.open:

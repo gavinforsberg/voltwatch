@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from settings import data_directory, default_config
+
 ROOT = Path(__file__).resolve().parent
 VERSION_CHECK = "import sys; sys.exit(sys.version_info < (3, 11))"
 DEPENDENCY_CHECK = (
@@ -36,12 +38,21 @@ def select_python():
         raise RuntimeError(f"Voltwatch requires Python 3.11 or newer. Selected {sys.version}.")
     print(f"Selected Python {sys.version.split()[0]} at {sys.executable}", flush=True)
     python = Path(sys.executable)
-    if (ROOT / "connection.toml").exists():
+    config = default_config()
+    if config.exists():
+        if sys.platform == "darwin":
+            import tomllib
+
+            if "snmp" not in tomllib.loads(config.read_text(encoding="utf-8-sig")):
+                return python
         relative = Path("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        env = ROOT / ".venv"
+        env = data_directory() / ".venv"
         if env.exists() and not working_python(env / relative):
             print("The existing .venv could not run Python 3.11+. Leaving it in place.")
-            env = ROOT / f".voltwatch-env-{sys.version_info.major}.{sys.version_info.minor}"
+            env = (
+                data_directory()
+                / f".voltwatch-env-{sys.version_info.major}.{sys.version_info.minor}"
+            )
         if not working_python(env / relative):
             run_step("Creating the live-monitor environment", [python, "-m", "venv", env])
         python = env / relative
@@ -87,5 +98,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         sys.exit(str(exc))

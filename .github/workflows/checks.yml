@@ -1,4 +1,4 @@
-name: Windows checks
+name: Voltwatch checks
 on: [push, pull_request]
 permissions:
   contents: read
@@ -17,3 +17,47 @@ jobs:
       - run: python -W default -m unittest discover -s tests
       - run: ruff check .
       - run: ruff format --check .
+
+  macos:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build Mac app
+        run: |
+          command -v zstd || brew install zstd
+          python build_macos.py ${{ matrix.arch }} --output dist/Voltwatch.zip
+          ditto -x -k dist/Voltwatch.zip dist
+      - name: Test with the packaged Python, Tk and IOKit
+        run: |
+          resources="$PWD/dist/Voltwatch.app/Contents/Resources"
+          export TCL_LIBRARY="$resources/python/lib/tcl9.0"
+          export TK_LIBRARY="$resources/python/lib/tk9.0"
+          "$resources/python/bin/python3.13" -B -E -s -m unittest discover -s tests
+          cd "$resources"
+          python/bin/python3.13 -B -E -s -c 'import monitor, tkinter; root = tkinter.Tk(); root.destroy()'
+      - name: Start the packaged desktop and check USB monitoring
+        shell: bash
+        run: |
+          export HOME="$(mktemp -d)" VOLTWATCH_PORT=18765
+          dist/Voltwatch.app/Contents/MacOS/Voltwatch &
+          app=$!
+          trap 'pkill -P "$app" || true; kill "$app" || true' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 \
+            --retry-connrefused --max-time 3 "http://127.0.0.1:$VOLTWATCH_PORT/api" > "$HOME/api.json"
+          kill -0 "$app"
+          test -f "$HOME/Library/Application Support/Voltwatch/usb-history.sqlite3"
+          python -c 'import json, sys; data=json.load(sys.stdin); assert data["vendor"]=="macos" and not data["demo"]' < "$HOME/api.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Voltwatch-macOS-${{ matrix.arch }}
+          path: dist/Voltwatch.zip

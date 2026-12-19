@@ -9,7 +9,10 @@ showTheme(document.documentElement.dataset.theme === 'dark');
 $('theme').onclick = () => {
   showTheme(document.documentElement.dataset.theme !== 'dark');
   try {
-    localStorage.setItem('voltwatch-theme', document.documentElement.dataset.theme);
+    localStorage.setItem(
+      'voltwatch-theme',
+      document.documentElement.dataset.theme,
+    );
   } catch {
     // Private browsing may allow only an in-memory preference.
   }
@@ -27,7 +30,10 @@ const esc = (value) =>
   );
 // Interpolate text only. Markup belongs in the literal portions of the template.
 function html(parts, ...values) {
-  return values.reduce((result, value, index) => result + esc(value) + parts[index + 1], parts[0]);
+  return values.reduce(
+    (result, value, index) => result + esc(value) + parts[index + 1],
+    parts[0],
+  );
 }
 const fmt = (t) =>
   new Date(t * 1000).toLocaleTimeString([], {
@@ -47,6 +53,8 @@ let tab = 'Overview',
   data,
   seq = 0;
 const paths = {
+  temperature: '<path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 9v10"/>',
+  source_voltage: '<path d="M13 2 4 14h7l-1 8 10-13h-8z"/>',
   charge:
     '<rect x="2" y="6" width="18" height="12" rx="2"/><path d="M22 10v4M6 10v4m4-4v4m4-4v4"/>',
   runtime: '<circle cx="12" cy="13" r="8"/><path d="M12 8v5l3 2M9 2h6"/>',
@@ -59,9 +67,23 @@ const specs = {
   load: ['UPS load', '%', 'Output capacity', '#9a6db8', '#f3ebfa'],
   input: ['Input voltage', 'V', 'Utility supply', '#d37637', '#fff1e4'],
   battery_voltage: ['Battery voltage', 'V'],
-  temperature: ['Internal temperature', '°C'],
+  temperature: [
+    'Internal temperature',
+    '°C',
+    'Reported by UPS',
+    '#b56b45',
+    '#fff1e4',
+  ],
+  source_voltage: [
+    'Power source voltage',
+    'V',
+    'Reported by macOS',
+    '#9a6db8',
+    '#f3ebfa',
+  ],
   output: ['Output voltage', 'V'],
 };
+const usbSeries = ['charge', 'runtime', 'source_voltage', 'temperature'];
 function metric(key, r) {
   const [name, unit, note, color, tint] = specs[key],
     values = data.rows
@@ -92,7 +114,7 @@ function metric(key, r) {
     '<em>' +
     unit +
     '</em></div><small>' +
-    note +
+    (key === 'runtime' && data.vendor === 'macos' ? 'While on battery' : note) +
     '</small><svg class="spark" aria-hidden="true" viewBox="0 0 90 26"><polyline points="' +
     points +
     '" fill="none" stroke="' +
@@ -125,10 +147,21 @@ function range() {
   );
 }
 function history() {
+  const keys =
+    data.vendor === 'macos'
+      ? usbSeries
+      : Object.keys(specs).filter((k) => k !== 'source_voltage');
+  if (!keys.includes(series)) series = 'charge';
   const pts = data.rows.filter((p) => Number.isFinite(p[series])),
     name = specs[series][0],
     unit = specs[series][1];
   let plot = '<p>Waiting for recorded readings.</p>';
+  if (data.vendor === 'macos' && !pts.length) {
+    plot =
+      series === 'runtime'
+        ? '<p>Runtime appears when the UPS is discharging and reports time remaining.</p>'
+        : '<p>macOS has no readings for this measurement in the selected period.</p>';
+  }
   if (pts.length) {
     const vals = pts.map((p) => p[series]),
       min = Math.min(...vals),
@@ -201,7 +234,7 @@ function history() {
   }
   return (
     '<section class="card"><div class="cardhead"><h3>Telemetry history</h3><div class="controls"><select aria-label="Telemetry metric" id="series">' +
-    Object.keys(specs)
+    keys
       .map(
         (k) =>
           '<option value="' +
@@ -224,8 +257,34 @@ function history() {
     '</section>'
   );
 }
-const pair = (key, value) => html`<div><dt>${key}</dt><dd>${value}</dd></div>`;
+const pair = (key, value) =>
+  html`<div>
+    <dt>${key}</dt>
+    <dd>${value}</dd>
+  </div>`;
 function health(r) {
+  if (data.vendor === 'macos') {
+    const state =
+      { 2: 'Normal', 4: 'Fault' }[r.battery] ?? 'Health unavailable';
+    const charging = r.charging == null ? null : r.charging ? 'Yes' : 'No';
+    return (
+      '<section class="card"><h3>Battery health</h3>' +
+      html`<div class="health ${r.battery === 2 ? '' : 'neutral'}">
+        ${state}
+      </div>` +
+      '<dl class="pairs">' +
+      pair('Charging', charging) +
+      pair(
+        'Power source voltage',
+        r.source_voltage == null ? null : r.source_voltage + ' V',
+      ) +
+      pair(
+        'Internal temperature',
+        r.temperature == null ? null : r.temperature + ' °C',
+      ) +
+      '</dl></section>'
+    );
+  }
   const alert =
       r.replace === 2 || r.test === 'Failed' || [3, 4, 5].includes(r.battery),
     good = r.replace === 1 && r.test === 'Passed' && r.battery === 2;
@@ -276,6 +335,15 @@ function maintenance(r) {
           r.service_months == null ? null : r.service_months + ' months',
         )
       : '');
+  if (data.vendor === 'macos') {
+    return (
+      '<section class="card detail"><h3>Replacement schedule</h3>' +
+      (p.due || p.estimated_window
+        ? '<dl class="pairs">' + schedule + '</dl>'
+        : '<p>macOS does not supply a battery installation date. You can add a known installation date or service history in the data folder.</p>') +
+      '<p>Available readings depend on the USB device. Runtime appears while discharging. Self-test results and replacement alarms require a compatible SNMP agent.</p></section>'
+    );
+  }
   return (
     '<section class="card detail"><h3>Runtime estimation test</h3><dl class="pairs">' +
     runtimeRows +
@@ -309,7 +377,10 @@ function events(all) {
       : list
           .map(
             (e) =>
-              html`<div class="event"><strong>${e.name}</strong><span>${e.detail}</span><time>${stamp(e.t)}</time></div>`,
+              html`<div class="event">
+                <strong>${e.name}</strong><span>${e.detail}</span
+                ><time>${stamp(e.t)}</time>
+              </div>`,
           )
           .join('')) +
     '</section>'
@@ -367,7 +438,12 @@ function outageHistory() {
 const views = {
   Overview: (r, agent) =>
     '<div class="metrics">' +
-    ['charge', 'runtime', 'load', 'input'].map((k) => metric(k, r)).join('') +
+    (data.vendor === 'macos'
+      ? usbSeries
+      : ['charge', 'runtime', 'load', 'input']
+    )
+      .map((k) => metric(k, r))
+      .join('') +
     '</div><div class="panels">' +
     history() +
     health(r) +
@@ -377,38 +453,55 @@ const views = {
     '<div class="panels">' +
     history() +
     health(r) +
-    '</div><section class="card detail"><h3>Battery diagnostics</h3><dl class="pairs">' +
-    pair(
-      'Battery status',
-      { 1: 'Unknown', 2: 'Normal', 3: 'Low', 4: 'Fault', 5: 'Battery absent' }[
-        r.battery
-      ],
-    ) +
-    pair(
-      'Battery bus voltage',
-      r.battery_voltage != null ? r.battery_voltage + ' V' : null,
-    ) +
-    pair('Recorded replacement date', data.battery_plan?.reported_replacement) +
-    pair('Last diagnostic date', r.test_date) +
-    '</dl><p>Charge shows how full the battery is. Compare runtime at similar loads over time, alongside self-test results and the replacement indicator, to assess aging.</p></section>' +
+    (data.vendor === 'macos'
+      ? '</div>'
+      : '</div><section class="card detail"><h3>Battery diagnostics</h3><dl class="pairs">' +
+        pair(
+          'Battery status',
+          {
+            1: 'Unknown',
+            2: 'Normal',
+            3: 'Low',
+            4: 'Fault',
+            5: 'Battery absent',
+          }[r.battery],
+        ) +
+        pair(
+          'Battery bus voltage',
+          r.battery_voltage != null ? r.battery_voltage + ' V' : null,
+        ) +
+        pair(
+          'Recorded replacement date',
+          data.battery_plan?.reported_replacement,
+        ) +
+        pair('Last diagnostic date', r.test_date) +
+        '</dl><p>Charge shows how full the battery is. Compare runtime at similar loads over time, alongside self-test results and the replacement indicator, to assess aging.</p></section>') +
     maintenance(r),
   'Outage history': (r, agent) => outageHistory(),
   'Event log': (r, agent) => events(true),
   Connection: (r, agent) =>
-    '<section class="card"><h3>' +
-    esc(agent) +
-    ' connection</h3><dl class="pairs">' +
-    pair('Data source', data.demo ? 'Simulated UPS' : agent + ' SNMP') +
-    pair('Agent', data.host) +
-    pair('Voltwatch version', data.version) +
-    pair('Collection interval', '60 seconds') +
-    '</dl><p>Keep the UPS connected by USB to the computer running ' +
-    esc(agent) +
-    '. Enable SNMP polling in the local agent, then run Voltwatch on that computer. The setup guide in the download lists the connection settings.</p>' +
-    (data.bundle
-      ? '<a class="link" href="/voltwatch.zip" download>Download local monitor ↓</a>'
-      : '') +
-    '</section>',
+    data.vendor === 'macos'
+      ? '<section class="card"><h3>USB connection</h3><dl class="pairs">' +
+        pair('Data source', 'macOS power sources') +
+        pair('Manufacturer', r.manufacturer) +
+        pair('Model', r.model) +
+        pair('Voltwatch version', data.version) +
+        pair('Collection interval', '60 seconds') +
+        '</dl><p>Connect one UPS to this Mac using its USB data cable. Voltwatch reads the UPS detected by macOS and retries automatically. Manage shutdown settings in System Settings.</p></section>'
+      : '<section class="card"><h3>' +
+        esc(agent) +
+        ' connection</h3><dl class="pairs">' +
+        pair('Data source', data.demo ? 'Simulated UPS' : agent + ' SNMP') +
+        pair('Agent', data.host) +
+        pair('Voltwatch version', data.version) +
+        pair('Collection interval', '60 seconds') +
+        '</dl><p>Keep the UPS connected by USB to the computer running ' +
+        esc(agent) +
+        '. Enable SNMP polling in the local agent, then run Voltwatch on that computer. The setup guide in the download lists the connection settings.</p>' +
+        (data.bundle
+          ? '<a class="link" href="/voltwatch.zip" download>Download local monitor ↓</a>'
+          : '') +
+        '</section>',
 };
 function render() {
   if (!data) return;
@@ -416,16 +509,25 @@ function render() {
   const r = data.rows.at(-1) || {},
     stale = !data.demo && (data.error || !r.t || Date.now() / 1000 - r.t > 150);
   $('mode').textContent = data.demo ? 'Demo mode' : 'Local monitor';
-  const brand = data.vendor === 'cyberpower' ? 'CyberPower' : 'APC',
+  const brand =
+      data.vendor === 'macos'
+        ? r.manufacturer || ''
+        : data.vendor === 'cyberpower'
+          ? 'CyberPower'
+          : 'APC',
     agent = data.agent || 'PowerChute';
   const model = r.model || (brand === 'APC' ? 'Smart-UPS' : 'UPS');
   $('model').textContent = model.toLowerCase().startsWith(brand.toLowerCase())
     ? model
     : brand + ' ' + model;
   document.querySelector('.product').style.display =
-    brand === 'CyberPower' ? 'none' : '';
+    data.vendor === 'apc' ? '' : 'none';
   $('deviceMeta').textContent =
-    (data.demo ? 'Simulated telemetry' : agent + ' · USB attached') +
+    (data.demo
+      ? 'Simulated telemetry'
+      : data.vendor === 'macos'
+        ? agent
+        : agent + ' · SNMP') +
     '   /   ' +
     (r.serial || 'Serial unavailable');
   $('status').textContent = stale
@@ -471,8 +573,10 @@ function render() {
 function switchTab(name) {
   tab = name;
   if (name === 'Outage history') refresh();
-  if (name === 'Battery health') series = 'runtime';
-  if (name === 'Overview') series = 'load';
+  if (name === 'Battery health')
+    series = data?.vendor === 'macos' ? 'charge' : 'runtime';
+  if (name === 'Overview')
+    series = data?.vendor === 'macos' ? 'charge' : 'load';
   document.querySelectorAll('nav button').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === name);
     b.setAttribute('aria-pressed', String(b.dataset.tab === name));

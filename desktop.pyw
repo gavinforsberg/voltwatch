@@ -1,4 +1,4 @@
-"""Windows desktop window for the local Voltwatch monitor."""
+"""Desktop window for the local Voltwatch monitor."""
 
 import ctypes
 import json
@@ -12,7 +12,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from queue import Empty, Queue
 
-from settings import dashboard_port
+from settings import dashboard_port, data_directory
 
 if os.name == "nt":
     import windows_tray
@@ -49,15 +49,22 @@ def existing_monitor():
     return True
 
 
+def subprocess_flags():
+    # The app is read-only. Keep the collector isolated from per-user Python packages.
+    return ["-B", "-s", "-E"] if sys.platform == "darwin" and (ROOT / "python").is_dir() else []
+
+
 def collector(stop, updates):
     process = None
     try:
         if not existing_monitor():
-            log_path = ROOT / "desktop-startup.log"
+            folder = data_directory()
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            log_path = folder / "desktop-startup.log"
             with log_path.open("w", encoding="utf-8") as log:
                 process = subprocess.Popen(
-                    [sys.executable, str(ROOT / "monitor.py")],
-                    cwd=ROOT,
+                    [sys.executable, *subprocess_flags(), str(ROOT / "monitor.py")],
+                    cwd=folder,
                     stdout=log,
                     stderr=log,
                     stdin=subprocess.DEVNULL,
@@ -69,14 +76,12 @@ def collector(stop, updates):
                 if existing_monitor():
                     break
                 if process.poll() is not None:
-                    raise RuntimeError(
-                        "Monitor startup failed. See desktop-startup.log in the Voltwatch folder."
-                    )
+                    raise RuntimeError(f"Monitor startup failed. See {log_path}.")
             else:
-                raise RuntimeError("The local dashboard did not start. See desktop-startup.log.")
+                raise RuntimeError(f"The local dashboard did not start. See {log_path}.")
         while not stop.is_set():
             if process and process.poll() is not None:
-                raise RuntimeError("The local monitor stopped. See desktop-startup.log.")
+                raise RuntimeError(f"The local monitor stopped. See {log_path}.")
             try:
                 updates.put(json.loads(get_local("/api?hours=1")))
             except (OSError, ValueError) as exc:
@@ -91,7 +96,9 @@ def collector(stop, updates):
             process.wait()
 
 
-THEME_FILE = Path.home() / ".voltwatch-theme"
+THEME_FILE = (
+    data_directory() / "theme" if sys.platform == "darwin" else Path.home() / ".voltwatch-theme"
+)
 
 
 def add_theme_control(root, main):
@@ -152,6 +159,7 @@ def add_theme_control(root, main):
     def toggle():
         apply_theme()
         try:
+            THEME_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             THEME_FILE.write_bytes(b"dark" if dark.get() else b"light")
         except OSError as exc:
             messagebox.showwarning("Could not save theme", str(exc), parent=root)
@@ -162,12 +170,45 @@ def add_theme_control(root, main):
     )
 
 
+SNMP_FIELDS = (
+    ("charge", "Battery charge", "%"),
+    ("runtime", "Estimated runtime", " min"),
+    ("load", "UPS load", "%"),
+    ("input", "Input voltage", " V"),
+    ("test", "Last self-test", ""),
+    ("replace", "UPS replace-battery alarm", ""),
+    ("runtime_test", "Runtime estimation test", ""),
+    ("scheduled", "Suggested replacement", ""),
+)
+USB_FIELDS = (
+    ("charge", "Battery charge", "%"),
+    ("runtime", "Runtime on battery", " min"),
+    ("charging", "Charging", ""),
+    ("battery", "Battery health", ""),
+    ("source_voltage", "Power source voltage", " V"),
+    ("temperature", "Temperature", " °C"),
+    ("serial", "Serial number", ""),
+    ("scheduled", "Suggested replacement", ""),
+)
+
+
+def mac_window(root, restore):
+    # Register the callbacks used by Tk's Aqua event loop, including Dock clicks.
+    root.protocol("WM_DELETE_WINDOW", root.withdraw)
+    root.createcommand("::tk::mac::ReopenApplication", restore)
+    root.createcommand("::tk::mac::Quit", root.destroy)
+    root.bind("<Command-w>", lambda event: root.withdraw())
+
+
 def show_window(start_hidden=False):
     import tkinter as tk
     from tkinter import ttk
 
     root = tk.Tk()
+    if sys.platform == "darwin":
+        root.tk.call("tk", "appname", "Voltwatch")
     root.title(TITLE)
+    font = "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"
     root.geometry("600x510")
     root.minsize(520, 490)
     if os.name == "nt":
@@ -180,30 +221,21 @@ def show_window(start_hidden=False):
     header = ttk.Frame(main)
     header.grid(row=0, column=0, columnspan=2, sticky="ew")
     header.columnconfigure(0, weight=1)
-    ttk.Label(header, textvariable=model, font=("Segoe UI", 19, "bold"), wraplength=330).grid(
+    ttk.Label(header, textvariable=model, font=(font, 19, "bold"), wraplength=330).grid(
         row=0, column=0, sticky="w"
     )
     add_theme_control(root, header)
     ttk.Label(main, textvariable=mode).grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 12))
-    fields = {}
-    for i, (key, label, unit) in enumerate(
-        (
-            ("charge", "Battery charge", "%"),
-            ("runtime", "Estimated runtime", " min"),
-            ("load", "UPS load", "%"),
-            ("input", "Input voltage", " V"),
-            ("test", "Last self-test", ""),
-            ("replace", "UPS replace-battery alarm", ""),
-            ("runtime_test", "Runtime estimation test", ""),
-            ("scheduled", "Suggested replacement", ""),
-        )
-    ):
+    fields = []
+    layout = USB_FIELDS if sys.platform == "darwin" else SNMP_FIELDS
+    for i, (_, label, _) in enumerate(layout):
         box = ttk.Frame(main, padding=(0, 4))
         box.grid(row=2 + i // 2, column=i % 2, sticky="ew")
-        ttk.Label(box, text=label).pack(anchor="w")
+        caption = ttk.Label(box, text=label)
+        caption.pack(anchor="w")
         value = tk.StringVar(value="—")
-        ttk.Label(box, textvariable=value, font=("Segoe UI", 14, "bold")).pack(anchor="w")
-        fields[key] = (value, unit)
+        ttk.Label(box, textvariable=value, font=(font, 14, "bold")).pack(anchor="w")
+        fields.append((caption, value))
     status = tk.StringVar(value="")
     ttk.Label(main, textvariable=status, wraplength=445).grid(
         row=6, column=0, columnspan=2, sticky="w", pady=8
@@ -268,6 +300,20 @@ def show_window(start_hidden=False):
         )
         hint.grid(row=9, column=0, columnspan=2, sticky="w")
 
+    elif sys.platform == "darwin":
+        mac_window(root, restore)
+        ttk.Button(
+            main,
+            text="Show data folder",
+            command=lambda: subprocess.Popen(["/usr/bin/open", str(data_directory())]),
+        ).grid(row=8, column=0, sticky="w", pady=8)
+        ttk.Button(main, text="Quit Voltwatch", command=root.destroy).grid(
+            row=8, column=1, sticky="w"
+        )
+        ttk.Label(
+            main, text="Close the window to keep recording. Click the Dock icon to reopen."
+        ).grid(row=9, column=0, columnspan=2, sticky="w")
+
     def handle_command(command):
         nonlocal tray
         if command == "menu" and tray:
@@ -291,7 +337,7 @@ def show_window(start_hidden=False):
     worker.start()
 
     def refresh():
-        nonlocal timer
+        nonlocal timer, layout
         try:
             while True:
                 if not commands.empty() and not handle_command(commands.get_nowait()):
@@ -310,10 +356,21 @@ def show_window(start_hidden=False):
                         else data.get("agent", "PowerChute") + " monitor"
                     )
                     + "  ·  "
-                    + row.get("status", "Awaiting telemetry")
+                    + (
+                        "Awaiting telemetry"
+                        if data.get("error")
+                        else row.get("status", "Awaiting telemetry")
+                    )
                 )
-                for key, (value, unit) in fields.items():
+                if "vendor" in data:
+                    layout = USB_FIELDS if data["vendor"] == "macos" else SNMP_FIELDS
+                for (key, label, unit), (caption, value) in zip(layout, fields):
+                    caption.configure(text=label)
                     reading = row.get(key)
+                    if key == "charging":
+                        reading = {True: "Yes", False: "No"}.get(reading)
+                    if key == "battery":
+                        reading = {2: "Normal", 4: "Fault"}.get(reading)
                     if key == "test":
                         reading = data.get("self_test_display", reading)
                     if key == "scheduled":
