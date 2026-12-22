@@ -1,5 +1,6 @@
 connection.toml
 connection(bench).toml
+.voltwatch-*.tmp
 *.sqlite3*
 *.log
 __pycache__/

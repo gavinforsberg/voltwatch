@@ -30,6 +30,9 @@ RUNTIMES = {
 CRYPTOGRAPHY = {"arm64": "51.0.1", "x86_64": "48.0.1"}
 SOURCES = (
     "desktop.pyw",
+    "connection_setup.py",
+    "connection_profile.py",
+    "connection_probe.py",
     "monitor.py",
     "settings.py",
     "macos_ups.py",

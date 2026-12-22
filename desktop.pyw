@@ -111,7 +111,9 @@ def collector(stop, updates):
             if process and process.poll() is not None:
                 raise RuntimeError(f"The local monitor stopped. See {log_path}.")
             try:
-                updates.put(json.loads(get_local("/api?hours=1")))
+                reading = json.loads(get_local("/api?hours=1"))
+                reading["external_monitor"] = process is None
+                updates.put(reading)
             except (OSError, ValueError) as exc:
                 # A slow dashboard should never terminate the recording process.
                 updates.put({"failure": f"Retrying dashboard connection: {exc}"})
@@ -159,6 +161,21 @@ def add_theme_control(root, main):
                 "map": {
                     "background": [("pressed", "#354864"), ("active", "#304259")],
                     "bordercolor": [("focus", "#ff9868")],
+                },
+            },
+            "TEntry": {
+                "configure": {
+                    "fieldbackground": "#263447",
+                    "insertcolor": text,
+                    "foreground": text,
+                },
+            },
+            "TCombobox": {
+                "map": {
+                    "fieldbackground": [("readonly", "#263447")],
+                    "foreground": [("readonly", text)],
+                    "selectbackground": [("readonly", "#263447")],
+                    "selectforeground": [("readonly", text)],
                 },
             },
             "TCheckbutton": {
@@ -239,8 +256,8 @@ def show_window(start_hidden=False):
         root.tk.call("tk", "appname", "Voltwatch")
     root.title(TITLE)
     font = "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"
-    root.geometry("600x510")
-    root.minsize(520, 490)
+    root.geometry("620x540")
+    root.minsize(540, 510)
     if os.name == "nt":
         root.iconbitmap(str(ROOT / "voltwatch.ico"))
     main = ttk.Frame(root, padding=20)
@@ -255,7 +272,12 @@ def show_window(start_hidden=False):
         row=0, column=0, sticky="w"
     )
     add_theme_control(root, header)
-    ttk.Label(main, textvariable=mode).grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 12))
+    connection = ttk.Frame(main)
+    connection.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 10))
+    connection.columnconfigure(0, weight=1)
+    ttk.Label(connection, textvariable=mode, wraplength=350).grid(row=0, column=0, sticky="w")
+    setup_button = ttk.Button(connection, text="Connection Setup")
+    setup_button.grid(row=0, column=1, sticky="e")
     fields = []
     layout = USB_FIELDS if sys.platform == "darwin" else SNMP_FIELDS
     for i, (_, label, _) in enumerate(layout):
@@ -377,8 +399,46 @@ def show_window(start_hidden=False):
     worker = threading.Thread(target=collector, args=(stop, updates))
     worker.start()
 
+    setup_window = None
+    offer_setup = not start_hidden
+    restarting = False
+
+    def profile_saved():
+        nonlocal restarting
+        # The worker will stop only a collector it launched. Wait for that
+        # collector to release its port before starting its replacement.
+        restarting = True
+        setup_button.state(["disabled"])
+        stop.set()
+        model.set("Voltwatch")
+        mode.set("Applying connection…")
+        status.set("Profile saved. Starting live monitoring…")
+        for _, value in fields:
+            value.set("—")
+
+    def open_setup(demo=False):
+        nonlocal setup_window, offer_setup
+        from connection_setup import ConnectionSetup
+
+        offer_setup = False
+        if setup_window is not None and setup_window.winfo_exists():
+            setup_window.lift()
+            return
+        setup_window = ConnectionSetup(root, profile_saved, demo=demo)
+
+    setup_button.configure(command=open_setup)
+
     def refresh():
-        nonlocal timer, layout
+        nonlocal timer, layout, worker, stop, updates, restarting, offer_setup
+        if restarting:
+            if worker.is_alive():
+                timer = root.after(100, refresh)
+                return
+            stop, updates = threading.Event(), Queue()
+            worker = threading.Thread(target=collector, args=(stop, updates))
+            worker.start()
+            restarting = False
+            setup_button.state(["!disabled"])
         try:
             while True:
                 if not commands.empty() and not handle_command(commands.get_nowait()):
@@ -430,11 +490,20 @@ def show_window(start_hidden=False):
                     if timestamp
                     else ""
                 )
-                if windows_bundle() and data.get("demo"):
+                if data.get("demo"):
                     updated = (
-                        "For live readings, save a completed example as connection.toml in the "
-                        "data folder, then exit and reopen Voltwatch."
+                        "These are sample readings. Choose Connection Setup to connect your UPS."
                     )
+                if data.get("external_monitor"):
+                    updated = "Using a separate monitor. Restart it after changing the profile."
+                if offer_setup and "demo" in data:
+                    offer_setup = False
+                    if (
+                        data["demo"]
+                        and not data.get("external_monitor")
+                        and root.state() == "normal"
+                    ):
+                        open_setup(demo=True)
                 status.set(
                     "  ·  ".join(filter(None, [updated, data.get("failure") or data.get("error")]))
                 )

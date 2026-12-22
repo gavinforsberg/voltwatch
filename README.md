@@ -2,26 +2,32 @@
 
 Monitor an APC or CyberPower UPS from your desktop. Voltwatch records readings locally, tracks outages, and charts battery charge and estimated runtime. It samples once a minute while running and keeps up to 90 days of history.
 
-## Download Voltwatch 1.2.0
+## Download Voltwatch 1.3.0
 
 Both downloads include Python and the monitoring libraries.
 
 | System | Download | Install |
 | --- | --- | --- |
-| Windows 10/11 x64 | [Windows installer (.exe)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.2.0/Voltwatch-Windows-x64-Setup.exe) | Run Setup, then open **Voltwatch** from Start. |
-| macOS 12+ on Apple Silicon or Intel | [Universal Mac app (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.2.0/Voltwatch-Mac-Universal.zip) | Expand the ZIP in Finder and drag **Voltwatch.app** into **Applications**. |
+| Windows 10/11 x64 | [Windows installer (.exe)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.0/Voltwatch-Windows-x64-Setup.exe) | Run Setup, then open **Voltwatch** from Start. |
+| macOS 12+ on Apple Silicon or Intel | [Universal Mac app (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.0/Voltwatch-Mac-Universal.zip) | Expand the ZIP in Finder and drag **Voltwatch.app** into **Applications**. |
 
-These builds are unsigned and the Mac app is not notarized. Your operating system may warn or block the first launch. See the [release notes](https://github.com/gavinforsberg/voltwatch/releases/tag/v1.2.0) and [SHA-256 checksums](https://github.com/gavinforsberg/voltwatch/releases/download/v1.2.0/SHA256SUMS.txt).
+These builds are unsigned and the Mac app is not notarized. Your operating system may warn or block the first launch. See the [release notes](https://github.com/gavinforsberg/voltwatch/releases/tag/v1.3.0) and [SHA-256 checksums](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.0/SHA256SUMS.txt).
 
 **Already running Voltwatch from a Windows source folder?** [Move your profile and history](SETUP.md#move-from-a-windows-source-folder) before starting live monitoring in the installed copy. Existing source installations still work.
 
 ## Connect your UPS
 
+Choose **Connection Setup** in the desktop window. On Windows, setup opens automatically when you first launch without a profile. Choose **Use demo** if you want to explore with sample data.
+
+**Have a working connection.toml?** Choose **Import profile…** and select that file. Check the host and port, choose **Test Connection** to confirm a live reading, then **Save & Connect**. The desktop restarts its own monitor automatically. If you run the monitor separately, restart that process after saving.
+
+For a new connection, choose the source that reads your UPS.
+
 - **Windows with APC** — [Set up PowerChute Serial Shutdown](SETUP.md#connect-to-powerchute) for read-only SNMPv3 access.
 - **Windows with CyberPower** — [Set up PowerPanel Business Local](CYBERPOWER.md) for read-only SNMPv3 access.
 - **macOS** — Connect one supported UPS via a USB data cable and launch Voltwatch. The [Mac guide](MACOS.md) covers available readings and optional SNMP profiles.
 
-The Windows app shows sample readings until you add a profile. Use **Show data folder** to find the example files. Keep your private `connection.toml` and history databases out of Git.
+Passphrases stay in the desktop app and local profile. The dashboard is read-only. Use **Show data folder** to locate your profile and databases. Keep these private files out of Git.
 
 ## Monitor in the background
 

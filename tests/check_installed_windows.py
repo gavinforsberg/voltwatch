@@ -1,6 +1,7 @@
 """Exercise the installed app on a fresh Windows runner, leaving data for upgrade checks."""
 
 import asyncio
+import ctypes
 import json
 import os
 import secrets
@@ -42,6 +43,34 @@ def get(path):
         response = connection.getresponse()
         assert response.status == 200, (path, response.status)
         return response.read()
+
+
+def check_first_launch(executable, data):
+    """Confirm the clean, installed desktop actually presents setup before live use."""
+    user = ctypes.WinDLL("user32")
+    find_window = user.FindWindowW
+    find_window.restype = ctypes.c_void_p
+    find_window.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    process_id = ctypes.c_ulong()
+    app = subprocess.Popen([executable], cwd=data, env=dict(os.environ, VOLTWATCH_PORT=str(PORT)))
+    try:
+        deadline = time.monotonic() + 35
+        while time.monotonic() < deadline:
+            assert app.poll() is None, "Desktop exited during first launch"
+            handle = find_window(None, "Connection Setup")
+            if handle:
+                user.GetWindowThreadProcessId(ctypes.c_void_p(handle), ctypes.byref(process_id))
+                if process_id.value == app.pid:
+                    assert json.loads(get("/api"))["demo"]
+                    assert not (data / "connection.toml").exists()
+                    print("Connection Setup opened in a clean Windows installation.")
+                    return
+            time.sleep(0.25)
+        raise TimeoutError("Missing first-run Connection Setup window")
+    finally:
+        if app.poll() is None:
+            subprocess.run(["taskkill.exe", "/PID", str(app.pid), "/T", "/F"], check=True)
+            app.wait(timeout=10)
 
 
 def check_desktop(executable, data):
@@ -89,6 +118,7 @@ async def main():
 
     with socket.socket() as probe:
         probe.bind((HOST, PORT))
+    check_first_launch(executable, data)
     auth, privacy = secrets.token_hex(10), secrets.token_hex(10)
     agent = engine.SnmpEngine()
     try:

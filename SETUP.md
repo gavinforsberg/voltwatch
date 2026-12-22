@@ -2,29 +2,35 @@
 
 ## Install Voltwatch
 
-Run the [Windows x64 installer](https://github.com/gavinforsberg/voltwatch/releases/download/v1.2.0/Voltwatch-Windows-x64-Setup.exe) and open **Voltwatch** from Start. Setup installs the app for your account under `%LOCALAPPDATA%\Programs\Voltwatch`. Python and the SNMP libraries are included.
+Run the [Windows x64 installer](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.0/Voltwatch-Windows-x64-Setup.exe) and open **Voltwatch** from Start. Setup installs the app for your account under `%LOCALAPPDATA%\Programs\Voltwatch`. Python and the SNMP libraries are included.
 
-Choose **Show data folder** to open `%LOCALAPPDATA%\Voltwatch`. This folder holds your connection profile, example files, logs and history. Until you add `connection.toml`, the Windows app displays **Demo mode** with sample readings.
+If you see **Demo mode**, the readings are simulated. Open **Connection Setup** in the desktop window to connect your UPS.
 
-For a new installation, follow [APC PowerChute](#connect-to-powerchute) below or [CyberPower PowerPanel](CYBERPOWER.md). The vendor software communicates with the USB device. Voltwatch reads the vendor's local SNMP agent.
+- **Already have a working profile?** Choose **Import profile…**, select the old `connection.toml` and review the settings. Choose **Test Connection**, then **Save & Connect**. To bring over past readings too, follow [Move from a Windows source folder](#move-from-a-windows-source-folder).
+- **Setting up for the first time?** Follow [APC PowerChute](#connect-to-powerchute) or [CyberPower PowerPanel](CYBERPOWER.md). The vendor software reads the UPS over USB. Voltwatch requests readings from that software over SNMP.
+
+**Test Connection** requests a live reading without changing the active profile. **Save & Connect** tests the settings if needed and applies them to the monitor started by the desktop app. If you launched the monitor separately in a console, restart that process after saving.
+
+**Show data folder** opens `%LOCALAPPDATA%\Voltwatch`. The saved `connection.toml` contains your SNMP credentials in plain text. Keep it private along with the logs and history.
 
 ## Move from a Windows source folder
 
-1. If the old app starts at sign-in, clear **Start at sign-in** in that copy. Choose **Exit Voltwatch** in the tray, then stop any separate collector running in a console. Closing the window alone leaves the collector running.
-2. Install the new app and use **Show data folder**. Choose **Exit Voltwatch** again before copying files.
-3. Copy `connection.toml` and, if present, `history.sqlite3` from your existing Voltwatch folder into `%LOCALAPPDATA%\Voltwatch`. Keep the originals as a backup. If you already have live files in the destination, back them up first. Voltwatch does not merge databases.
-4. Open **Voltwatch** from Start. Check the model, live readings and history. Enable **Start at sign-in** on this copy if desired.
+1. If the old copy starts at sign-in, clear **Start at sign-in** in that copy. Choose **Exit Voltwatch** in the tray and stop any separate collector running in a console. Closing the window alone leaves the collector running.
+2. Install the new app and launch it from Start. To keep your old history, choose **Show data folder** and then **Exit Voltwatch**. Copy `history.sqlite3` from the old source folder into the new data folder and reopen the app. Keep the original as a backup. If the destination already has a history database, back it up before replacing it. Voltwatch does not merge databases.
+3. Choose **Connection Setup → Import profile…** and select the old `connection.toml`. Import can bring over battery planning settings, but history stays in its separate database.
+4. Review the connection details. Choose **Test Connection**, then **Save & Connect**. Confirm the model and live readings, then check **Outage history**. Enable **Start at sign-in** on this copy if desired.
 
 Future installer updates reuse this data folder. Exit the app before updating. Uninstalling leaves the data folder in place, including any saved SNMP credentials. Remove it yourself only when you no longer need the data.
 
 ## Connect to PowerChute
 
-1. Confirm that PowerChute Serial Shutdown displays current UPS readings. Under **SNMP Settings**, enable **SNMPv3 access** and choose **Add Profile**.
-2. Use a username such as `voltwatch`, **SHA-256** authentication, **AES-128** privacy and **Read** access. Choose two separate passphrases accepted by PowerChute. Apply the settings.
-3. In the Voltwatch data folder, copy `connection.example.toml` to `connection.toml`. Enter the same username and passphrases, keeping the quotes in TOML. The usual local SNMP endpoint is `127.0.0.1` on UDP port `161`. The PowerChute web console uses a different port.
-4. Exit and reopen Voltwatch. Choose **Open full dashboard → Connection** to check the source and compare the live readings with PowerChute.
+1. Confirm that PowerChute Serial Shutdown displays current UPS readings. Under **SNMP Settings**, enable **SNMPv3 access** and choose **Add Profile**. If a read-only profile already works, reuse its settings.
+2. For a new profile, use a username such as `voltwatch`, **SHA-256** authentication, **AES-128** privacy and **Read** access. Choose two separate passphrases accepted by PowerChute, each at least eight characters long. Apply the settings.
+3. In the Voltwatch desktop window, open **Connection Setup** and select **APC PowerChute**. For PowerChute on the same computer, use host `127.0.0.1` and the SNMP UDP port, usually `161`. Port `6547` serves the PowerChute web console.
+4. Select **SNMPv3** and **SHA256** to match the profile above. Enter the username and both passphrases exactly as entered in PowerChute, without adding quotation marks. Voltwatch uses AES-128 privacy.
+5. Select **Test Connection** and confirm the live UPS reading. Choose **Save & Connect**. Under **Open full dashboard → Connection**, verify the source and compare readings with PowerChute.
 
-For older agents limited to SNMPv1, restrict a read-only profile to `127.0.0.1`. Set `version = "1"` and add the matching `community` in the existing `[snmp]` section. SNMPv1 does not encrypt the community string.
+For older agents limited to SNMPv1, restrict a read-only profile to `127.0.0.1`. In **Connection Setup**, select **SNMPv1** and enter its community string. SNMPv1 sends that string unencrypted.
 
 ## Background recording
 
@@ -34,7 +40,7 @@ The desktop connects to an existing Voltwatch monitor if one is running. Stop a 
 
 ## Run from source
 
-Install Python 3.11 or newer with Tk and extract or clone the repository into a writable folder. For this installation, keep `connection.toml` and `history.sqlite3` beside `monitor.py`. Configure your profile first, then double-click **Install Desktop Shortcut.cmd**. The launcher creates a local Python environment and installs SNMP dependencies for live use.
+Install Python 3.11 or newer with Tk and extract or clone the repository into a writable folder. From that folder, run `python -m pip install -r requirements.txt` and `python desktop.pyw` with the same interpreter. Choose **Connection Setup** to create or import your profile. This installation keeps `connection.toml` and `history.sqlite3` beside `monitor.py`. Double-click **Install Desktop Shortcut.cmd** to create a shortcut.
 
 For the browser dashboard alone, double-click **Start Voltwatch.cmd** or run `python .\start.py` from PowerShell. Keep the console open to continue recording.
 

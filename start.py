@@ -39,7 +39,7 @@ def select_python():
     print(f"Selected Python {sys.version.split()[0]} at {sys.executable}", flush=True)
     python = Path(sys.executable)
     config = default_config()
-    if config.exists():
+    if config.exists() or (os.name == "nt" and sys.argv[1:] == ["--install-desktop"]):
         if sys.platform == "darwin":
             import tomllib
 

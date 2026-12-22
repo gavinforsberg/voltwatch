@@ -487,7 +487,7 @@ const views = {
         pair('Model', r.model) +
         pair('Voltwatch version', data.version) +
         pair('Collection interval', '60 seconds') +
-        '</dl><p>Connect one UPS to this Mac using its USB data cable. Voltwatch reads the UPS detected by macOS and retries automatically. Manage shutdown settings in System Settings.</p></section>'
+        '</dl><p>Connect one UPS to this Mac using its USB data cable. Voltwatch reads the UPS detected by macOS and retries automatically. Open Connection Setup in the desktop app to test or change this connection.</p></section>'
       : '<section class="card"><h3>' +
         esc(agent) +
         ' connection</h3><dl class="pairs">' +
@@ -495,9 +495,13 @@ const views = {
         pair('Agent', data.host) +
         pair('Voltwatch version', data.version) +
         pair('Collection interval', '60 seconds') +
-        '</dl><p>Keep the UPS connected by USB to the computer running ' +
-        esc(agent) +
-        '. Enable SNMP polling in the local agent, then run Voltwatch on that computer. The setup guide in the download lists the connection settings.</p>' +
+        '</dl><p>' +
+        (data.demo
+          ? 'To see live readings, open Connection Setup in the Voltwatch desktop window. Import your existing connection.toml or choose APC PowerChute or CyberPower PowerPanel. Select Test Connection, then Save &amp; Connect.'
+          : 'Keep the UPS connected by USB to the computer running ' +
+            esc(agent) +
+            '. Open Connection Setup in the Voltwatch desktop window to test or change settings.') +
+        '</p>' +
         (data.bundle
           ? '<a class="link" href="/voltwatch.zip" download>Download local monitor ↓</a>'
           : '') +
@@ -545,7 +549,7 @@ function render() {
       '</div>'
     : '';
   $('foot').textContent = data.demo
-    ? 'Simulated readings · 60 s refresh'
+    ? 'Simulated readings · Use Connection Setup in the desktop app for live data'
     : 'Local collection · 60 s refresh';
   const view = $('view');
   const controls = Array.from(view.querySelectorAll('select'));
@@ -625,4 +629,7 @@ $('export').onclick = () => {
 };
 if (location.hash === '#outages') switchTab('Outage history');
 else refresh();
+window.addEventListener('focus', () => {
+  if (data?.demo) refresh();
+});
 setInterval(refresh, 60000);

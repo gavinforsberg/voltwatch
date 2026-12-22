@@ -81,7 +81,11 @@ class PollSession:
 
 
 async def poll(
-    cfg: dict, *, session: PollSession | None = None, planning: dict | None = None
+    cfg: dict,
+    *,
+    session: PollSession | None = None,
+    planning: dict | None = None,
+    probe: bool = False,
 ) -> dict:
     from pysnmp.hlapi.v3arch.asyncio import (
         CommunityData,
@@ -171,7 +175,12 @@ async def poll(
             else:
                 row[key] = int(val)
 
-        fields = list(oids.items())
+        # A setup check reads only enough to identify the UPS and verify telemetry.
+        fields = (
+            [(k, oids[k]) for k in ("comm", "model", "charge", "status", "runtime") if k in oids]
+            if probe
+            else list(oids.items())
+        )
         batching = str(cfg.get("version", "3")) == "3" and (session is None or session.batching)
         batch_failed = False
         for offset in range(0, len(fields), 6):
@@ -210,7 +219,7 @@ async def poll(
                 f"No supported {vendor.upper()} readings were returned. Verify the selected vendor and SNMP agent."
             )
         profile.normalize(row)
-        if hasattr(profile, "enrich"):
+        if not probe and hasattr(profile, "enrich"):
 
             async def get_next(cursor):
                 return await next_cmd(
@@ -492,7 +501,7 @@ def load_state(config_path: Path | None, demo: bool, bundle: Path | None) -> Sta
     config = tomllib.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     planning = config.get("battery", {})
     battery_plan.validate(planning)
-    if sys.platform == "darwin" and config.keys() <= {"battery"}:
+    if sys.platform == "darwin" and "snmp" not in config:
         return State(
             False, {}, planning, directory / "usb-history.sqlite3", bundle, native_usb=True
         )
