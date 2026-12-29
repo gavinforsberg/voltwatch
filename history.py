@@ -3,22 +3,17 @@
 import json
 import math
 import sqlite3
+import time
 from contextlib import closing
 
+import activity
 from outages import UTILITY, merge, summarize
+from powerchute_log import PowerChuteLog
 
 RETENTION = 90 * 86400
 STATUS_GAP = 2
 
-FIELDS = {
-    "status": "Power source",
-    "test": "Self-test",
-    "replace": "Replacement indicator",
-    "battery": "Battery status",
-    "runtime_test": "Runtime estimation test",
-    "runtime_test_date": "Runtime estimation date",
-    "replaced": "Recorded replacement date",
-}
+_SIGNAL = "INSERT OR IGNORE INTO signals(t,vendor,source,code) VALUES(?,?,?,?)"
 
 
 def chart_step(count: int) -> int:
@@ -26,11 +21,32 @@ def chart_step(count: int) -> int:
 
 
 def changes(previous, row):
-    return [
-        (row["t"], label, str(row[key]))
-        for key, label in FIELDS.items()
-        if key in previous and key in row and previous[key] != row[key]
-    ]
+    return [(row["t"], code, value) for code, value in activity.readings(previous, row)]
+
+
+def _initialize_events(con):
+    # Minute observations can be corrected when a sample is re-read. Keep
+    # independent observations in a separate table so corrections leave them intact.
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='signals'").fetchone():
+        return
+    con.execute("""CREATE TABLE signals(
+        t INTEGER NOT NULL, vendor TEXT NOT NULL, source TEXT NOT NULL, code TEXT NOT NULL,
+        PRIMARY KEY(t,vendor,source,code))""")
+    # Materialize both sides of previously recorded v1.3.1 transfers on upgrade.
+    con.execute("""INSERT INTO signals SELECT start,'apc',source,'battery_on' FROM transfers""")
+    con.execute("""INSERT OR IGNORE INTO signals
+        SELECT restored,'apc',source,'restored' FROM transfers WHERE restored IS NOT NULL""")
+    # Rebuild the derived minute index once from the original readings, retaining
+    # the existing three-column schema. A failed upgrade rolls back atomically.
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS events(t INTEGER,name TEXT,detail TEXT,PRIMARY KEY(t,name))"
+    )
+    con.execute("DELETE FROM events")
+    previous = {}
+    for (data,) in con.execute("SELECT data FROM samples ORDER BY t"):
+        row = json.loads(data)
+        con.executemany("INSERT OR IGNORE INTO events VALUES(?,?,?)", changes(previous, row))
+        previous = row
 
 
 def initialize(db):
@@ -45,17 +61,14 @@ def initialize(db):
         # Index only the on-battery readings. Keep the original full-resolution data for CSV.
         con.execute("""CREATE INDEX IF NOT EXISTS battery_times ON samples(t)
                        WHERE json_extract(data,'$.status')='On battery'""")
-        if not con.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'"
-        ).fetchone():
-            con.execute(
-                "CREATE TABLE events(t INTEGER, name TEXT, detail TEXT, PRIMARY KEY(t,name))"
-            )
-            previous = {}
-            for (data,) in con.execute("SELECT data FROM samples ORDER BY t"):
-                row = json.loads(data)
-                con.executemany("INSERT INTO events VALUES(?,?,?)", changes(previous, row))
-                previous = row
+        _initialize_events(con)
+
+
+def signal(db, t: int, vendor: str, code: str, source: str = "monitor"):
+    """Record a collector or watcher transition, without diagnostic text."""
+    with closing(sqlite3.connect(db)) as con, con:
+        con.execute(_SIGNAL, (t, vendor, source, code))
+        con.execute("DELETE FROM signals WHERE t<?", (t - RETENTION,))
 
 
 def record(db, row):
@@ -72,19 +85,39 @@ def record(db, row):
         before = json.loads(previous[0]) if previous else {}
         for current in [row] + ([json.loads(following[0])] if following else []):
             con.execute("DELETE FROM events WHERE t=?", (current["t"],))
-            con.executemany("INSERT INTO events VALUES(?,?,?)", changes(before, current))
+            con.executemany("INSERT OR IGNORE INTO events VALUES(?,?,?)", changes(before, current))
             before = current
         cutoff = t - RETENTION
         con.execute("DELETE FROM transfers WHERE start<?", (cutoff,))
         con.execute("DELETE FROM events WHERE t<?", (cutoff,))
+        con.execute("DELETE FROM signals WHERE t<?", (cutoff,))
         con.execute("DELETE FROM samples WHERE t<?", (cutoff,))
 
 
-def chart(db, since):
+def _events(con, since: int, now: int, vendor: str):
+    # Event timestamps may be before the first sample or after the latest one.
+    # Include a short lookback for matching a delayed reading across a range boundary.
+    cutoff = since - activity.SAMPLE_LAG
+    rows = con.execute(
+        """SELECT t,'telemetry',name,detail FROM events WHERE t BETWEEN ? AND ?
+           UNION ALL
+           SELECT t,source,code,'' FROM signals WHERE vendor=? AND t BETWEEN ? AND ?
+           ORDER BY t""",
+        (cutoff, now, vendor, cutoff, now),
+    )
+    return activity.timeline((activity.Event(*row) for row in rows), since, now)
+
+
+def event_log(db, since: int, now: int, vendor: str = "apc"):
+    with closing(sqlite3.connect(db)) as con:
+        return _events(con, since, now, vendor)
+
+
+def chart(db, since, *, vendor="apc", now=None):
     with closing(sqlite3.connect(db)) as con, con:
         con.execute("BEGIN")
-        count, first, last = con.execute(
-            "SELECT count(*),min(t),max(t) FROM samples WHERE t>=?", (since,)
+        count, last = con.execute(
+            "SELECT count(*),max(t) FROM samples WHERE t>=?", (since,)
         ).fetchone()
         step = chart_step(count)
         points = [
@@ -97,27 +130,37 @@ def chart(db, since):
                 (since, step, last),
             )
         ]
-        events = [
-            dict(t=t, name=name, detail=detail)
-            for t, name, detail in con.execute(
-                "SELECT t,name,detail FROM events WHERE t>? AND t<=? ORDER BY t DESC,rowid DESC",
-                (first, last),
-            )
-        ]
+        events = _events(con, since, int(time.time()) if now is None else now, vendor)
         return points, events, count
 
 
-def import_transfers(db, pairs: list[tuple[int, int]], now: int) -> int:
-    """Save only completed PowerChute intervals within the active history window."""
+def import_powerchute(db, log: PowerChuteLog, now: int) -> tuple[int, int]:
+    """Commit the transfer pairs and recognized events together, even without samples."""
     cutoff = now - RETENTION
     with closing(sqlite3.connect(db)) as con, con:
         con.execute("DELETE FROM transfers WHERE start<?", (cutoff,))
-        cursor = con.executemany(
+        con.execute("DELETE FROM signals WHERE t<?", (cutoff,))
+        transfers = con.executemany(
             """INSERT INTO transfers(source,start,last,restored,observed)
                VALUES('powerchute',?,?,?,1) ON CONFLICT(start,source) DO NOTHING""",
-            ((start, end, end) for start, end in pairs if cutoff <= start < end <= now),
+            ((start, end, end) for start, end in log.transfers if cutoff <= start < end <= now),
         )
-        return cursor.rowcount
+        events = con.executemany(
+            _SIGNAL,
+            (
+                (t, "apc", "powerchute", code)
+                for t, code in log.events
+                if cutoff <= t <= now and code in activity.EVENTS
+            ),
+        )
+        return transfers.rowcount, events.rowcount
+
+
+def import_transfers(db, pairs: list[tuple[int, int]], now: int) -> int:
+    """Import an already paired, transfer-only export."""
+    valid = [(start, end) for start, end in pairs if now - RETENTION <= start < end <= now]
+    events = [edge for a, b in valid for edge in ((a, "battery_on"), (b, "restored"))]
+    return import_powerchute(db, PowerChuteLog(valid, events), now)[0]
 
 
 class StatusRecorder:
@@ -126,16 +169,23 @@ class StatusRecorder:
     def __init__(self, db):
         self.db = db
         self.previous = None
-        self.utility = False
+        self.status = None
         self.start = None
 
-    def __call__(self, t: int, status: str) -> None:
+    def __call__(self, t: int, status: str, *, seed: bool = False) -> None:
         continuous = self.previous is not None and 0 <= t - self.previous <= STATUS_GAP
         on_battery = status == "On battery"
         utility = status in UTILITY
         start = self.start
-        if start is not None or on_battery:
+        codes = activity.status_codes(self.status, status, continuous)
+        if not continuous and on_battery and "battery_on" not in codes:
+            codes.append("battery_on")
+        if seed:
+            # The first full reading is already represented by the minute index.
+            codes = []
+        if start is not None or on_battery or codes:
             with closing(sqlite3.connect(self.db)) as con, con:
+                con.executemany(_SIGNAL, ((t, "apc", "status", code) for code in codes))
                 if start is not None and (not continuous or not on_battery):
                     restored = t if continuous and utility else None
                     con.execute(
@@ -150,14 +200,14 @@ class StatusRecorder:
                         con.execute(
                             """INSERT OR REPLACE INTO transfers(source,start,last,observed)
                                VALUES('status',?,?,?)""",
-                            (t, t, continuous and self.utility),
+                            (t, t, continuous and self.status in UTILITY),
                         )
                     else:
                         con.execute(
                             "UPDATE transfers SET last=? WHERE source='status' AND start=?",
                             (t, start),
                         )
-        self.start, self.previous, self.utility = start, t, utility
+        self.start, self.previous, self.status = start, t, status
 
 
 def _transfer_episodes(con, since, now):

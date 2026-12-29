@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 ROOT = Path(__file__).resolve().parent
 
 

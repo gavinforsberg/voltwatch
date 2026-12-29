@@ -10,9 +10,12 @@ from snmp_client import snmp_auth
 
 STATUS_OID = apc.BASE + apc.OIDS["status"]
 INITIAL_BACKOFF = 3
+LinkCallback = Callable[[int, bool], None]
 
 
-async def _watch(cfg: dict, on_status: Callable[[int, str], None]) -> None:
+async def _watch(
+    cfg: dict, on_status: Callable[[int, str], None], *, on_link: LinkCallback | None = None
+) -> None:
     from pysnmp.hlapi.v3arch.asyncio import (
         ContextData,
         ObjectIdentity,
@@ -42,7 +45,10 @@ async def _watch(cfg: dict, on_status: Callable[[int, str], None]) -> None:
                 if err or status or len(pairs) != 1 or str(pairs[0][0]) != STATUS_OID:
                     raise ConnectionError
                 code = int(pairs[0][1])
-                on_status(int(time()), apc.STATES.get(code, "Unknown"))
+                timestamp = int(time())
+                on_status(timestamp, apc.STATES.get(code, "Unknown"))
+                if on_link and delay > INITIAL_BACKOFF:
+                    on_link(timestamp, True)
                 delay = INITIAL_BACKOFF
                 deadline += 1
                 now = monotonic()
@@ -52,6 +58,8 @@ async def _watch(cfg: dict, on_status: Callable[[int, str], None]) -> None:
         except Exception as exc:
             # Never log the SNMP exception text; it can contain connection details.
             if delay == INITIAL_BACKOFF:
+                if on_link:
+                    on_link(int(time()), False)
                 logging.getLogger("voltwatch").warning(
                     "APC status checks interrupted (%s). Retrying.", type(exc).__name__
                 )
@@ -62,9 +70,11 @@ async def _watch(cfg: dict, on_status: Callable[[int, str], None]) -> None:
         delay = min(60, delay * 2)
 
 
-def run(cfg: dict, on_status: Callable[[int, str], None]) -> None:
+def run(
+    cfg: dict, on_status: Callable[[int, str], None], *, on_link: LinkCallback | None = None
+) -> None:
     """Run in a dedicated thread. The regular collector reports missing dependencies."""
     try:
-        asyncio.run(_watch(cfg, on_status))
+        asyncio.run(_watch(cfg, on_status, on_link=on_link))
     except ModuleNotFoundError:
         return

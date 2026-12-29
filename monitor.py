@@ -21,6 +21,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import activity
 import apc
 import apc_watch
 import battery_plan
@@ -261,7 +262,17 @@ class State:
 def collect(state: State) -> None:
     session = PollSession()
     watcher = None
+    connected = None
     recorder = history.StatusRecorder(state.db)
+
+    def log_signal(t: int, code: str, source: str = "monitor") -> None:
+        try:
+            history.signal(state.db, t, state.vendor, code, source)
+        except sqlite3.Error:
+            logging.getLogger("voltwatch").exception("Could not record communication event")
+
+    def on_link(t: int, available: bool) -> None:
+        log_signal(t, "watch_back" if available else "watch_lost", "status")
 
     def on_status(timestamp: int, status: str) -> None:
         recorder(timestamp, status)
@@ -276,14 +287,25 @@ def collect(state: State) -> None:
                 row = asyncio.run(poll(state.cfg, session=session, planning=state.planning))
             history.record(state.db, row)
             state.error = ""
+            if not connected:
+                log_signal(row["t"], "connected" if connected is None else "recovered")
+            connected = True
             # Verify the profile with a normal poll before opening another SNMP session.
             if state.local_apc and watcher is None and "status" in row:
-                recorder(row["t"], row["status"])
+                recorder(row["t"], row["status"], seed=True)
                 watcher = threading.Thread(
-                    target=apc_watch.run, args=(state.cfg, on_status), daemon=True
+                    target=apc_watch.run,
+                    args=(state.cfg, on_status),
+                    kwargs={"on_link": on_link},
+                    daemon=True,
                 )
                 watcher.start()
-        except (ConnectionError, ModuleNotFoundError) as exc:
+        except ConnectionError as exc:
+            state.error = str(exc)
+            if connected is not False:
+                log_signal(int(time.time()), "unavailable" if connected is None else "lost")
+            connected = False
+        except ModuleNotFoundError as exc:
             state.error = str(exc)
         except Exception:
             logging.getLogger("voltwatch").exception("Unexpected collection failure")
@@ -340,9 +362,9 @@ def export_csv(state: State, hours: int) -> bytes:
 def demo_chart(state: State, hours: int):
     rows = dataset(state, hours)
     events = [
-        dict(t=t, name=name, detail=detail)
+        activity.Event(t, "demo", code, value).display()
         for a, b in zip(rows, rows[1:])
-        for t, name, detail in history.changes(a, b)
+        for t, code, value in history.changes(a, b)
     ][::-1]
     count = len(rows)
     points = rows[:: history.chart_step(count)]
@@ -356,7 +378,8 @@ def dashboard(state: State, hours: int) -> dict:
     if demo:
         points, events, count = demo_chart(state, hours)
     else:
-        points, events, count = history.chart(state.db, int(time.time()) - hours * 3600)
+        now = int(time.time())
+        points, events, count = history.chart(state.db, now - hours * 3600, vendor=vendor, now=now)
     latest = points[-1] if points else {}
     plan_vendor = vendor
     if state.native_usb and (
@@ -422,6 +445,18 @@ class Handler(BaseHTTPRequestHandler):
             hours = int(parse_qs(url.query).get("hours", ["24"])[0])
         except ValueError:
             hours = 24
+        if url.path == "/api/events":
+            # This view can span the whole retention window without loading
+            # three months of chart readings into the browser.
+            if hours not in (1, 6, 24, 168, 720, 2160):
+                hours = 24
+            now = int(time.time())
+            if demo:
+                events = demo_chart(state, hours)[1]
+            else:
+                events = history.event_log(state.db, now - hours * 3600, now, state.vendor)
+            self.send_body(json.dumps({"events": events}).encode(), "application/json")
+            return
         if hours not in (1, 6, 24, 168, 720):
             hours = 24
         if url.path == "/api/outages":

@@ -17,3 +17,4 @@ __pycache__/
 
 # Private PowerChute exports
 [Ee]vent[Ll]og*.[Tt][Xx][Tt]
+ups-events*.csv

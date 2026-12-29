@@ -1,20 +1,57 @@
-"""Extract complete battery transfers from English PowerChute Serial Shutdown logs."""
+"""Extract recognized UPS activity and complete transfers from English PowerChute Serial Shutdown logs."""
 
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 MAX_BYTES = 8 * 1024 * 1024
-_ON = "On Battery"
-_OFF = "No Longer On Battery"
-_GAPS = {
-    "Monitoring Started",
-    "Monitoring Stopped",
-    "Communication Established",
-    "Communication Lost",
-    "Communication Not Established",
-    "Communication Restored",
+# Exact matches only. Free-form text can include account names, network
+# settings and SNMP diagnostics. Never keep or display those strings.
+_MESSAGES = {
+    "On Battery": "battery_on",
+    "No Longer On Battery": "restored",
+    "On Line (Green Mode) - Entered": "green_on",
+    "On Line (Green Mode) - Exited": "green_off",
+    "AVR Boost Active": "boost_on",
+    "AVR Boost Enabled": "boost_on",
+    "AVR Boost No Longer Active": "boost_off",
+    "AVR Trim Active": "trim_on",
+    "AVR Trim Enabled": "trim_on",
+    "AVR Trim No Longer Active": "trim_off",
+    "Overload": "overload",
+    "Overload Solved": "overload_clear",
+    "Self Test Initiated": "test_start",
+    "Self Test Started": "test_start",
+    "Self Test Passed": "test_pass",
+    "Self Test Failed": "test_fail",
+    "Calibration Started": "runtime_start",
+    "Calibration Complete": "runtime_ok",
+    "Calibration Canceled": "runtime_cancel",
+    "Low Battery": "low",
+    "Battery Discharged": "discharged",
+    "Battery Disconnected": "absent",
+    "Battery Reconnected": "reconnected",
+    "Battery Needs Replacing": "replace",
+    "Replace Battery": "replace",
+    "Battery Replaced": "replaced",
+    "Insufficient Runtime Available": "runtime_low",
+    "Low Runtime Available": "runtime_low",
+    "Sufficient Runtime Available": "runtime_clear",
+    "Monitoring Started": "started",
+    "Monitoring Stopped": "stopped",
+    "Communication Established": "connected",
+    "Communication Lost": "lost",
+    "Communication Lost While on Battery": "lost",
+    "Communication Not Established": "unavailable",
+    "Communication Restored": "recovered",
 }
+_GAPS = {"started", "stopped", "connected", "lost", "unavailable", "recovered"}
 _OTHER_EVENTS = ("On Line", "AVR ", "Self Test ", "User Logged ", "SNMP", "Runtime Calibration ")
+
+
+class PowerChuteLog(NamedTuple):
+    transfers: list[tuple[int, int]]
+    events: list[tuple[int, str]]
 
 
 def _read_text(path: Path) -> str:
@@ -54,8 +91,9 @@ def _events(text: str) -> dict[int, set[str]]:
             raise ValueError(
                 "Invalid PowerChute event log. Check the date and time format."
             ) from None
-        if message in (_ON, _OFF) or message in _GAPS:
-            events.setdefault(timestamp, set()).add(message)
+        code = _MESSAGES.get(message)
+        if code:
+            events.setdefault(timestamp, set()).add(code)
             recognized = True
         elif message.startswith(_OTHER_EVENTS):
             recognized = True
@@ -64,20 +102,25 @@ def _events(text: str) -> dict[int, set[str]]:
     return events
 
 
-def read_transfers(path: Path) -> list[tuple[int, int]]:
-    """Return sorted, unique (start, end) epoch seconds, interpreting dates as local time.
-
-    Unreadable or unrecognized exports raise ValueError without disclosing file contents.
-    """
+def read_log(path: Path) -> PowerChuteLog:
+    """Interpret times as local. Only complete, unambiguous pairs become outages."""
     transfers = []
-    starts = []
-    for timestamp, messages in sorted(_events(_read_text(path)).items()):
-        # Equal rows are duplicates. Different transitions in one second have
-        # no reliable order, and monitoring gaps invalidate pending transfers.
-        if messages == {_ON}:
-            starts.append(timestamp)
-            continue
-        if messages == {_OFF} and len(starts) == 1:
-            transfers.append((starts[0], timestamp))
-        starts.clear()
-    return transfers
+    events = []
+    pending = []
+    for t, codes in sorted(_events(_read_text(path)).items()):
+        events.extend((t, code) for code in sorted(codes))
+        # A simultaneous Green mode exit, AVR or test event must not break a pair.
+        edges = codes & {"battery_on", "restored"}
+        if codes & _GAPS or len(edges) > 1:
+            pending.clear()
+        elif "battery_on" in edges:
+            pending.append(t)
+        elif "restored" in edges:
+            if len(pending) == 1:
+                transfers.append((pending[0], t))
+            pending.clear()
+    return PowerChuteLog(transfers, events)
+
+
+def read_transfers(path: Path) -> list[tuple[int, int]]:
+    return read_log(path).transfers

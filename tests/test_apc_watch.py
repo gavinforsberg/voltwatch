@@ -21,6 +21,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
 
         self.engines = []
         self.samples = []
+        self.link = []
         self.now = 0.0
         self.waits = []
 
@@ -50,7 +51,11 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("apc_watch.time", lambda: 100.9375 + self.now))
         self.enterContext(patch("apc_watch.asyncio.sleep", sleep))
         with self.assertRaises(asyncio.CancelledError):
-            await apc_watch._watch(cfg, lambda t, status: self.samples.append((t, status)))
+            await apc_watch._watch(
+                cfg,
+                lambda t, status: self.samples.append((t, status)),
+                on_link=lambda t, ok: self.link.append(ok),
+            )
         for instance in self.engines:
             instance.close_dispatcher.assert_called_once_with()
 
@@ -61,7 +66,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             "auth_password": "fixture-auth",
             "privacy_password": "fixture-privacy",
         }
-        await self.watch(cfg, [reply(code) for code in (2, 3, 13, 4, 12, 15)])
+        await self.watch(cfg, [reply(code) for code in (2, 3, 13, 4, 12, 15, 28)])
         self.assertEqual(
             self.samples,
             [
@@ -70,10 +75,12 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 (103, "Eco mode"),
                 (104, "Boosting"),
                 (105, "Trimming"),
-                (106, "Unknown"),
+                (106, "Battery test"),
+                (107, "Self-test"),
             ],
         )
-        self.assertEqual(self.waits, [0.875] * 6)
+        self.assertEqual(self.link, [])
+        self.assertEqual(self.waits, [0.875] * 7)
         self.assertEqual(len(self.engines), 1)
         self.target.assert_awaited_once_with(("127.0.0.1", 1161), timeout=0.7, retries=0)
         self.oid.assert_called_once_with(OID)
@@ -103,4 +110,5 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("fixture-secret", str(logs.output))
         self.assertEqual([s for _, s in self.samples], ["On battery", "On battery", "On utility"])
         self.assertEqual(self.waits, [0.875, 3, 6, 12, 24, 48, 60, 0.875, 3, 0.875])
+        self.assertEqual(self.link, [False, True, False, True])
         self.assertEqual(len(self.engines), 8)

@@ -123,7 +123,7 @@ function metric(key, r) {
     '" stroke-width="2"/></svg></article>'
   );
 }
-function range() {
+function range(log = false) {
   return (
     '<select aria-label="History time range" id="period">' +
     [
@@ -132,13 +132,14 @@ function range() {
       [24, '24 hours'],
       [168, '7 days'],
       [720, '30 days'],
+      ...(log ? [[2160, '90 days']] : []),
     ]
       .map(
         ([n, s]) =>
           '<option value="' +
           n +
           '" ' +
-          (hours === n ? 'selected' : '') +
+          ((log ? eventHours : hours) === n ? 'selected' : '') +
           '>' +
           s +
           '</option>',
@@ -363,27 +364,94 @@ function maintenance(r) {
     '</p></section>'
   );
 }
+const eventSources = {
+  powerchute: 'PowerChute log',
+  status: 'APC status',
+  telemetry: 'Minute reading',
+  monitor: 'Voltwatch',
+  demo: 'Simulation',
+};
+let eventData,
+  eventError = false,
+  eventHours = 2160,
+  category = '',
+  visibleEvents = 50;
+
+function selectedEvents() {
+  if (!eventData) return [];
+  return category
+    ? eventData.filter((e) => e.category === category)
+    : eventData;
+}
+
+function eventRow(e) {
+  return html`<div class="event" role="listitem">
+    <strong data-level="${e.level}">${e.name}</strong>
+    <span class="event-detail">${e.detail}</span>
+    <span class="event-source">${eventSources[e.source]}</span>
+    <time datetime="${new Date(e.t * 1000).toISOString()}"
+      >${stamp(e.t, true)}</time
+    >
+  </div>`;
+}
+
 function events(all) {
-  const list = all ? data.events : data.events.slice(0, 3);
+  const list = all
+    ? eventData
+      ? selectedEvents()
+      : []
+    : data.events.slice(0, 3);
+  const controls = all
+    ? '<div class="controls"><select id="eventType" aria-label="Event category">' +
+      ['', 'Power', 'Battery', 'Tests', 'Monitoring']
+        .map(
+          (key) =>
+            '<option value="' +
+            key +
+            '"' +
+            (category === key ? ' selected' : '') +
+            '>' +
+            (key || 'All activity') +
+            '</option>',
+        )
+        .join('') +
+      '</select>' +
+      range(true) +
+      '</div>'
+    : '<button id="allEvents" class="link" style="margin:0">View all →</button>';
+  let content;
+  if (all && eventError)
+    content =
+      '<p role="alert">Could not load the event log. Refresh to retry.</p>';
+  else if (all && !eventData) content = '<p>Loading activity…</p>';
+  else if (!list.length)
+    content =
+      all && category
+        ? '<p>No matching events. Select All activity or change the time range.</p>'
+        : '<p>No events recorded in this time range.</p>';
+  else
+    content =
+      '<div role="list" class="event-list">' +
+      list.slice(0, visibleEvents).map(eventRow).join('') +
+      '</div>' +
+      (list.length > visibleEvents
+        ? html`<button class="link" id="moreEvents">
+            Show more · ${list.length - visibleEvents} remaining
+          </button>`
+        : '');
   return (
     '<section class="card detail"><div class="cardhead"><h3>' +
     (all ? 'Event log' : 'Recent events') +
+    (all && eventData && !eventError
+      ? html`<span class="event-count">${list.length}</span>`
+      : '') +
     '</h3>' +
-    (all
-      ? range()
-      : '<button id="allEvents" class="link" style="margin:0">View all →</button>') +
+    controls +
     '</div>' +
-    (!list.length
-      ? '<p>No status changes recorded in this time range.</p>'
-      : list
-          .map(
-            (e) =>
-              html`<div class="event">
-                <strong>${e.name}</strong><span>${e.detail}</span
-                ><time>${stamp(e.t)}</time>
-              </div>`,
-          )
-          .join('')) +
+    (all && !data.demo && data.vendor === 'apc'
+      ? '<p>To add earlier activity, select <strong>Import PowerChute log…</strong> in the desktop app and choose the full EventLog.txt export.</p>'
+      : '') +
+    content +
     '</section>'
   );
 }
@@ -575,6 +643,9 @@ function render() {
   $('foot').textContent = data.demo
     ? 'Simulated readings · Use Connection Setup in the desktop app for live data'
     : 'Local collection · 60 s refresh';
+  const inLog = tab === 'Event log';
+  $('export').textContent = inLog ? '↓  Export events' : '↓  Export data';
+  $('export').disabled = inLog && (eventError || !selectedEvents().length);
   const view = $('view');
   const controls = Array.from(view.querySelectorAll('select'));
   const content = document.createElement('template');
@@ -586,8 +657,24 @@ function render() {
   view.replaceChildren(content.content);
   if ($('period'))
     $('period').onchange = (e) => {
-      hours = +e.target.value;
+      if (tab === 'Event log') {
+        eventHours = +e.target.value;
+        visibleEvents = 50;
+        eventData = undefined;
+        $('export').disabled = true;
+      } else hours = +e.target.value;
       refresh();
+    };
+  if ($('eventType'))
+    $('eventType').onchange = (e) => {
+      category = e.target.value;
+      visibleEvents = 50;
+      render();
+    };
+  if ($('moreEvents'))
+    $('moreEvents').onclick = () => {
+      visibleEvents += 50;
+      render();
     };
   if ($('series'))
     $('series').onchange = (e) => {
@@ -600,7 +687,7 @@ function render() {
 }
 function switchTab(name) {
   tab = name;
-  if (name === 'Outage history') refresh();
+  if (name === 'Outage history' || name === 'Event log') refresh();
   if (name === 'Battery health')
     series = data?.vendor === 'macos' ? 'charge' : 'runtime';
   if (name === 'Overview')
@@ -608,6 +695,11 @@ function switchTab(name) {
   document.querySelectorAll('nav button').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === name);
     b.setAttribute('aria-pressed', String(b.dataset.tab === name));
+    if (
+      b.dataset.tab === name &&
+      b.parentElement.scrollWidth > b.parentElement.clientWidth
+    )
+      b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
   render();
 }
@@ -620,17 +712,26 @@ async function refresh() {
     if (n !== seq) return;
     data = result;
     render();
-    if (tab === 'Outage history') {
+    if (tab === 'Event log' || tab === 'Outage history') {
+      const log = tab === 'Event log';
       try {
-        const response = await fetch('/api/outages');
+        const response = await fetch(
+          log ? '/api/events?hours=' + eventHours : '/api/outages',
+        );
         if (!response.ok) throw Error();
         const payload = await response.json();
         if (n !== seq) return;
-        outageData = payload;
-        outageError = '';
+        if (log) {
+          eventData = payload.events;
+          eventError = false;
+        } else {
+          outageData = payload;
+          outageError = '';
+        }
       } catch {
         if (n !== seq) return;
-        outageError = 'unavailable';
+        if (log) eventError = true;
+        else outageError = 'unavailable';
       }
       render();
     }
@@ -647,13 +748,39 @@ document
   .forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
 $('export').onclick = () => {
   const a = document.createElement('a');
+  if (tab === 'Event log') {
+    const rows = selectedEvents().map((e) => [
+      new Date(e.t * 1000).toISOString(),
+      e.category,
+      e.name,
+      e.detail,
+      eventSources[e.source],
+    ]);
+    const cell = (v) => {
+      const value = String(v).replace(/^([=+@-])/, "'$1");
+      return '"' + value.replaceAll('"', '""') + '"';
+    };
+    const csv = [
+      'Time (UTC),Category,Event,Detail,Source',
+      ...rows.map((r) => r.map(cell).join(',')),
+    ].join('\r\n');
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+    );
+    a.href = url;
+    a.download = (data?.demo ? 'sample-' : '') + 'ups-events.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return;
+  }
   a.href = '/export.csv?hours=' + hours;
   a.download = (data?.demo ? 'sample-' : '') + 'ups-readings.csv';
   a.click();
 };
 if (location.hash === '#outages') switchTab('Outage history');
+else if (location.hash === '#events') switchTab('Event log');
 else refresh();
 window.addEventListener('focus', () => {
-  if (data?.demo) refresh();
+  if (data?.demo || tab === 'Event log' || tab === 'Outage history') refresh();
 });
 setInterval(refresh, 60000);

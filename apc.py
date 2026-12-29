@@ -54,6 +54,8 @@ STATES = {
     11: "Software bypass",
     12: "Trimming",
     13: "Eco mode",
+    15: "Battery test",
+    28: "Self-test",
 }
 
 

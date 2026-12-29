@@ -2,10 +2,10 @@
 
 ## Install
 
-1. Download [Voltwatch for Mac (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.1/Voltwatch-Mac-Universal.zip). One app supports both Apple Silicon and Intel on macOS 12 or later. It includes Python, Tk, and the SNMP libraries.
+1. Download [Voltwatch for Mac (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.4.0/Voltwatch-Mac-Universal.zip). One app supports both Apple Silicon and Intel on macOS 12 or later. It includes Python, Tk, and the SNMP libraries.
 2. Expand the ZIP in Finder and move **Voltwatch.app** to **Applications**. When updating, quit the old copy first.
 3. Connect the UPS to the Mac with its USB data cable and launch **Voltwatch**. The app is unsigned and has not been notarized by Apple. If macOS blocks the first launch, review the app under **System Settings → Privacy & Security**. On older versions use **System Preferences → Security & Privacy**. [Apple’s guidance on opening downloaded apps](https://support.apple.com/102445)
-4. Look for **macOS USB monitor** and the last reading time. Select **Open full dashboard** for charts, CSV export, and events. **Outage history** shows observed periods on battery.
+4. Look for **macOS USB monitor** and the last reading time. Select **Open full dashboard** for charts and readings. **Event log** shows up to 90 days of activity with filters and CSV export. Direct USB records the power and battery states available from macOS and changes in communication. **Outage history** shows observed periods on battery.
 
 Closing the window keeps recording in the background. Click the Dock icon to reopen. Choose **Quit Voltwatch** or press Command-Q to stop a collector started by the app. To launch automatically, add Voltwatch to **System Settings → General → Login Items → Open at Login**. Recording requires the Mac to be awake and signed in.
 

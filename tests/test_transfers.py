@@ -28,7 +28,18 @@ class TransferTests(unittest.TestCase):
             start=70,
         ):
             self.status(t, mode)
-        self.assertEqual(history.chart(self.db, 0)[1:], ([], 2))
+        points, events, count = history.chart(self.db, 0)
+        self.assertEqual((count, len(points)), (2, 2))
+        self.assertEqual(
+            [(e["t"], e["detail"]) for e in events if e["name"] == "Power source"],
+            [
+                (75, "Utility restored"),
+                (73, "On battery"),
+                (72, "Utility restored"),
+                (71, "On battery"),
+            ],
+        )
+        self.assertEqual({e["source"] for e in events}, {"status"})
         later, first = history.outages(self.db, 0, 120)
         self.assertEqual((later["start"], later["restored"]), (73, 75))
         self.assertEqual((first["start"], first["restored"]), (71, 72))
@@ -101,7 +112,10 @@ class TransferTests(unittest.TestCase):
             (episode,) = monitor.outage_history(self.state)["episodes"]
             self.assertEqual(episode["source"], "powerchute")
             self.assertEqual(episode["restored"] - episode["start"], 2)
-            self.assertEqual(history.chart(self.db, 0), ([], [], 0))
+            points, events, count = history.chart(self.db, 0)
+            self.assertEqual((points, count), ([], 0))
+            self.assertEqual([e["detail"] for e in events], ["Utility restored", "On battery"])
+            self.assertTrue(all(e["source"] == "powerchute" for e in events))
             self.assertNotIn(b"sensitive-fixture", self.db.read_bytes())
 
     def test_local_only(self):

@@ -36,6 +36,7 @@ SOURCES = (
     "monitor.py",
     "settings.py",
     "macos_ups.py",
+    "activity.py",
     "apc.py",
     "apc_watch.py",
     "snmp_client.py",

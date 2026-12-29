@@ -254,7 +254,7 @@ def import_powerchute(root):
 
     import history
     import monitor
-    from powerchute_log import read_transfers
+    from powerchute_log import read_log
 
     options = {}
     if os.name == "nt":
@@ -272,7 +272,7 @@ def import_powerchute(root):
         return
     title = "Import PowerChute log"
     try:
-        transfers = read_transfers(Path(path))
+        log = read_log(Path(path))
     except ValueError as exc:
         messagebox.showerror(title, str(exc), parent=root)
         return
@@ -280,23 +280,24 @@ def import_powerchute(root):
         state = monitor.load_state(None, False, None)
         if state.demo or state.vendor != "apc":
             raise ValueError
-        added = history.import_transfers(state.db, transfers, int(time.time()))
+        transfers, events = history.import_powerchute(state.db, log, int(time.time()))
     except (OSError, ValueError, sqlite3.Error):
         messagebox.showerror(
             title,
-            "Could not update outage history. Check the APC connection and try again.",
+            "Could not update the event log and outage history. Check the APC connection and try again.",
             parent=root,
         )
         return
-    if added:
+    if events or transfers:
         message = (
-            f"Imported {added} PowerChute transfer{'s' if added != 1 else ''}. "
-            "Open or refresh Outage history to see the results."
+            f"Imported {transfers} new transfer{'s' if transfers != 1 else ''} and "
+            f"{events} new event{'s' if events != 1 else ''}. "
+            "Open Event log for activity and Outage history for complete transfers."
         )
     else:
         message = (
-            "No new complete transfers in the past 90 days. "
-            "Previously imported transfers are skipped."
+            "No new recognized UPS events or complete transfers in the past 90 days. "
+            "Previously imported entries are skipped."
         )
     messagebox.showinfo(title, message, parent=root)
 
@@ -348,13 +349,16 @@ def show_window(start_hidden=False):
     )
     actions = ttk.Frame(main)
     actions.grid(row=7, column=0, columnspan=2, sticky="ew")
-    actions.columnconfigure((0, 1), weight=1)
+    actions.columnconfigure((0, 1, 2), weight=1)
     ttk.Button(actions, text="Open full dashboard", command=lambda: webbrowser.open(URL)).grid(
         row=0, column=0, sticky="w"
     )
     ttk.Button(
         actions, text="Outage history", command=lambda: webbrowser.open(URL + "#outages")
     ).grid(row=0, column=1, sticky="w")
+    ttk.Button(actions, text="Event log", command=lambda: webbrowser.open(URL + "#events")).grid(
+        row=0, column=2, sticky="w"
+    )
     tools = ttk.Frame(main)
     tools.grid(row=8, column=0, columnspan=2, sticky="ew", pady=8)
     tools.columnconfigure((0, 1), weight=1)
@@ -385,7 +389,7 @@ def show_window(start_hidden=False):
                 messagebox.showerror("Cannot open data folder", str(exc), parent=root)
 
         ttk.Button(actions, text="Show data folder", command=open_folder).grid(
-            row=0, column=2, sticky="w"
+            row=0, column=3, sticky="e"
         )
         try:
             tray = windows_tray.Tray(commands)

@@ -1,17 +1,17 @@
 # Voltwatch
 
-Monitor an APC or CyberPower UPS from your desktop. Voltwatch records readings locally, tracks outages, and charts battery charge and estimated runtime. It keeps 90 days of one-minute readings. With local APC PowerChute, Voltwatch also checks the power source every second. You can [import a PowerChute event log](SETUP.md#recover-short-apc-transfers) to recover missed transfers.
+Monitor an APC or CyberPower UPS from your desktop. Voltwatch records readings locally, tracks outages, and charts battery charge and estimated runtime. It keeps 90 days of one-minute readings. With local APC PowerChute, Voltwatch also checks the power source every second. You can [import a PowerChute event log](SETUP.md#recover-short-apc-transfers) to recover missed transfers and other UPS activity.
 
-## Download Voltwatch 1.3.1
+## Download Voltwatch 1.4.0
 
 Both downloads include Python and the monitoring libraries.
 
 | System | Download | Install |
 | --- | --- | --- |
-| Windows 10/11 x64 | [Windows installer (.exe)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.1/Voltwatch-Windows-x64-Setup.exe) | Run Setup, then open **Voltwatch** from Start. |
-| macOS 12+ on Apple Silicon or Intel | [Universal Mac app (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.1/Voltwatch-Mac-Universal.zip) | Expand the ZIP in Finder and drag **Voltwatch.app** into **Applications**. |
+| Windows 10/11 x64 | [Windows installer (.exe)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.4.0/Voltwatch-Windows-x64-Setup.exe) | Run Setup, then open **Voltwatch** from Start. |
+| macOS 12+ on Apple Silicon or Intel | [Universal Mac app (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.4.0/Voltwatch-Mac-Universal.zip) | Expand the ZIP in Finder and drag **Voltwatch.app** into **Applications**. |
 
-These builds are unsigned and the Mac app is not notarized. Your operating system may warn or block the first launch. See the [release notes](https://github.com/gavinforsberg/voltwatch/releases/tag/v1.3.1) and [SHA-256 checksums](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.1/SHA256SUMS.txt).
+These builds are unsigned and the Mac app is not notarized. Your operating system may warn or block the first launch. See the [release notes](https://github.com/gavinforsberg/voltwatch/releases/tag/v1.4.0) and [SHA-256 checksums](https://github.com/gavinforsberg/voltwatch/releases/download/v1.4.0/SHA256SUMS.txt).
 
 **Already running Voltwatch from a Windows source folder?** [Move your profile and history](SETUP.md#move-from-a-windows-source-folder) before starting live monitoring in the installed copy. Existing source installations still work.
 
@@ -32,6 +32,10 @@ Passphrases stay in the desktop app and local profile. The dashboard is read-onl
 ## Monitor in the background
 
 Close the window to keep recording. Reopen Voltwatch from the Windows tray or the Mac Dock. Choose **Exit Voltwatch** on Windows or **Quit Voltwatch** on macOS to stop the app and its collector. Recording pauses during sleep and while signed out.
+
+Choose **Event log** in the desktop app for a chronological list of power changes, voltage regulation, green mode, tests, communication and battery alerts. Filter up to 90 days by category or time and choose **Export events** to save the results. **Outage history** groups battery readings into incidents with durations and available measurements.
+
+**Upgrading from 1.3.1?** Exit Voltwatch before installing. Existing readings and transfers appear in the new log automatically. [Import the full PowerChute export](SETUP.md#recover-short-apc-transfers) again to include older events that the previous release did not store.
 
 Select **Open full dashboard** for charts, event history, and CSV export. Under **Battery health**, compare runtime estimates at similar loads, review available self-test results, and check the [battery replacement schedule](BATTERY.md). A full charge alone cannot establish remaining battery life. Available measurements depend on the device and connection. Voltwatch only reads telemetry. Configure automatic shutdown in the operating system or vendor software.
 

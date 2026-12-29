@@ -98,6 +98,11 @@ def short_transfer_recorded():
     assert event["outcome"] == "Utility restored"
     assert event["last"] == event["start"]
     assert 0 <= event["restored"] - event["start"] <= 2
+    events = json.loads(get("/api/events?hours=2160"))["events"]
+    assert [(e["t"], e["detail"]) for e in events if e["source"] == "status"] == [
+        (event["restored"], "Utility restored"),
+        (event["start"], "On battery"),
+    ]
     return True
 
 
