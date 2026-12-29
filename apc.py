@@ -53,6 +53,7 @@ STATES = {
     10: "Hardware failure bypass",
     11: "Software bypass",
     12: "Trimming",
+    13: "Eco mode",
 }
 
 

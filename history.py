@@ -5,7 +5,10 @@ import math
 import sqlite3
 from contextlib import closing
 
-from outages import summarize
+from outages import UTILITY, merge, summarize
+
+RETENTION = 90 * 86400
+STATUS_GAP = 2
 
 FIELDS = {
     "status": "Power source",
@@ -34,6 +37,11 @@ def initialize(db):
     with closing(sqlite3.connect(db)) as con, con:
         con.execute("BEGIN IMMEDIATE")
         con.execute("CREATE TABLE IF NOT EXISTS samples(t INTEGER PRIMARY KEY,data TEXT NOT NULL)")
+        # Keep short switches separate from the one-minute telemetry and CSV.
+        con.execute("""CREATE TABLE IF NOT EXISTS transfers(
+            source TEXT NOT NULL, start INTEGER NOT NULL, last INTEGER NOT NULL,
+            restored INTEGER, observed INTEGER NOT NULL, interrupted INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(start, source))""")
         # Index only the on-battery readings. Keep the original full-resolution data for CSV.
         con.execute("""CREATE INDEX IF NOT EXISTS battery_times ON samples(t)
                        WHERE json_extract(data,'$.status')='On battery'""")
@@ -66,7 +74,8 @@ def record(db, row):
             con.execute("DELETE FROM events WHERE t=?", (current["t"],))
             con.executemany("INSERT INTO events VALUES(?,?,?)", changes(before, current))
             before = current
-        cutoff = t - 90 * 86400
+        cutoff = t - RETENTION
+        con.execute("DELETE FROM transfers WHERE start<?", (cutoff,))
         con.execute("DELETE FROM events WHERE t<?", (cutoff,))
         con.execute("DELETE FROM samples WHERE t<?", (cutoff,))
 
@@ -98,8 +107,94 @@ def chart(db, since):
         return points, events, count
 
 
-def outages(db, since, now):
+def import_transfers(db, pairs: list[tuple[int, int]], now: int) -> int:
+    """Save only completed PowerChute intervals within the active history window."""
+    cutoff = now - RETENTION
     with closing(sqlite3.connect(db)) as con, con:
+        con.execute("DELETE FROM transfers WHERE start<?", (cutoff,))
+        cursor = con.executemany(
+            """INSERT INTO transfers(source,start,last,restored,observed)
+               VALUES('powerchute',?,?,?,1) ON CONFLICT(start,source) DO NOTHING""",
+            ((start, end, end) for start, end in pairs if cutoff <= start < end <= now),
+        )
+        return cursor.rowcount
+
+
+class StatusRecorder:
+    """Track one local APC session. Steady utility power causes no database writes."""
+
+    def __init__(self, db):
+        self.db = db
+        self.previous = None
+        self.utility = False
+        self.start = None
+
+    def __call__(self, t: int, status: str) -> None:
+        continuous = self.previous is not None and 0 <= t - self.previous <= STATUS_GAP
+        on_battery = status == "On battery"
+        utility = status in UTILITY
+        start = self.start
+        if start is not None or on_battery:
+            with closing(sqlite3.connect(self.db)) as con, con:
+                if start is not None and (not continuous or not on_battery):
+                    restored = t if continuous and utility else None
+                    con.execute(
+                        """UPDATE transfers SET restored=?, interrupted=?
+                           WHERE source='status' AND start=?""",
+                        (restored, restored is None, start),
+                    )
+                    start = None
+                if on_battery:
+                    if start is None:
+                        start = t
+                        con.execute(
+                            """INSERT OR REPLACE INTO transfers(source,start,last,observed)
+                               VALUES('status',?,?,?)""",
+                            (t, t, continuous and self.utility),
+                        )
+                    else:
+                        con.execute(
+                            "UPDATE transfers SET last=? WHERE source='status' AND start=?",
+                            (t, start),
+                        )
+        self.start, self.previous, self.utility = start, t, utility
+
+
+def _transfer_episodes(con, since, now):
+    watched, logged = [], []
+    for source, start, last, restored, observed, interrupted in con.execute(
+        """SELECT source,start,last,restored,observed,interrupted FROM transfers
+           WHERE start BETWEEN ? AND ? ORDER BY start""",
+        (since, now),
+    ):
+        if restored is not None:
+            outcome = "Utility restored"
+        elif interrupted or now - last > STATUS_GAP:
+            outcome = "Observation interrupted"
+        else:
+            outcome = "On battery"
+        target = logged if source == "powerchute" else watched
+        target.append(
+            dict(
+                source=source,
+                start=start,
+                last=last,
+                restored=restored,
+                outcome=outcome,
+                observed_transfer=bool(observed),
+                samples=0,
+                initial_runtime=None,
+                first_charge=None,
+                last_charge=None,
+                average_load=None,
+            )
+        )
+    return watched, logged
+
+
+def outages(db, since, now, *, include_transfers=True):
+    with closing(sqlite3.connect(db)) as con, con:
+        con.execute("BEGIN")
         result = con.execute(
             """
             WITH battery AS (SELECT t FROM samples WHERE t>=? AND json_extract(data,'$.status')='On battery'),
@@ -110,4 +205,7 @@ def outages(db, since, now):
         """,
             (since, since),
         )
-        return summarize((json.loads(data) for (data,) in result), now)
+        episodes = summarize((json.loads(data) for (data,) in result), now)
+        if not include_transfers:
+            return episodes
+        return merge(episodes, *_transfer_episodes(con, since, now))

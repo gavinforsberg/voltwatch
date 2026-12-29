@@ -1,17 +1,17 @@
 # Voltwatch
 
-Monitor an APC or CyberPower UPS from your desktop. Voltwatch records readings locally, tracks outages, and charts battery charge and estimated runtime. It samples once a minute while running and keeps up to 90 days of history.
+Monitor an APC or CyberPower UPS from your desktop. Voltwatch records readings locally, tracks outages, and charts battery charge and estimated runtime. It keeps 90 days of one-minute readings. With local APC PowerChute, Voltwatch also checks the power source every second. You can [import a PowerChute event log](SETUP.md#recover-short-apc-transfers) to recover missed transfers.
 
-## Download Voltwatch 1.3.0
+## Download Voltwatch 1.3.1
 
 Both downloads include Python and the monitoring libraries.
 
 | System | Download | Install |
 | --- | --- | --- |
-| Windows 10/11 x64 | [Windows installer (.exe)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.0/Voltwatch-Windows-x64-Setup.exe) | Run Setup, then open **Voltwatch** from Start. |
-| macOS 12+ on Apple Silicon or Intel | [Universal Mac app (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.0/Voltwatch-Mac-Universal.zip) | Expand the ZIP in Finder and drag **Voltwatch.app** into **Applications**. |
+| Windows 10/11 x64 | [Windows installer (.exe)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.1/Voltwatch-Windows-x64-Setup.exe) | Run Setup, then open **Voltwatch** from Start. |
+| macOS 12+ on Apple Silicon or Intel | [Universal Mac app (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.1/Voltwatch-Mac-Universal.zip) | Expand the ZIP in Finder and drag **Voltwatch.app** into **Applications**. |
 
-These builds are unsigned and the Mac app is not notarized. Your operating system may warn or block the first launch. See the [release notes](https://github.com/gavinforsberg/voltwatch/releases/tag/v1.3.0) and [SHA-256 checksums](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.0/SHA256SUMS.txt).
+These builds are unsigned and the Mac app is not notarized. Your operating system may warn or block the first launch. See the [release notes](https://github.com/gavinforsberg/voltwatch/releases/tag/v1.3.1) and [SHA-256 checksums](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.1/SHA256SUMS.txt).
 
 **Already running Voltwatch from a Windows source folder?** [Move your profile and history](SETUP.md#move-from-a-windows-source-folder) before starting live monitoring in the installed copy. Existing source installations still work.
 

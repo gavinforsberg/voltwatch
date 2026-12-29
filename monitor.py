@@ -22,12 +22,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import apc
+import apc_watch
 import battery_plan
 import cyberpower
 import history
 import macos_ups
 from outages import summarize
 from settings import VERSION, dashboard_port, data_directory, default_config
+from snmp_client import snmp_auth
 
 ROOT = Path(__file__).resolve().parent
 
@@ -88,18 +90,13 @@ async def poll(
     probe: bool = False,
 ) -> dict:
     from pysnmp.hlapi.v3arch.asyncio import (
-        CommunityData,
         ContextData,
         ObjectIdentity,
         ObjectType,
         SnmpEngine,
         UdpTransportTarget,
-        UsmUserData,
         get_cmd,
         next_cmd,
-        usmAesCfb128Protocol,
-        usmHMAC192SHA256AuthProtocol,
-        usmHMACSHAAuthProtocol,
     )
 
     vendor = cfg.get("vendor", "apc")
@@ -110,20 +107,7 @@ async def poll(
     try:
         host, port = cfg.get("host", "127.0.0.1"), int(cfg.get("port", 161))
         target = await UdpTransportTarget.create((host, port), timeout=3, retries=1)
-        if str(cfg.get("version", "3")) == "3":
-            auth = UsmUserData(
-                cfg["user"],
-                cfg["auth_password"],
-                cfg["privacy_password"],
-                authProtocol={
-                    "SHA": usmHMACSHAAuthProtocol,
-                    "SHA1": usmHMACSHAAuthProtocol,
-                    "SHA256": usmHMAC192SHA256AuthProtocol,
-                }[auth_name],
-                privProtocol=usmAesCfb128Protocol,
-            )
-        else:
-            auth = CommunityData(cfg["community"], mpModel=0)
+        auth = snmp_auth(cfg, profile.AUTH)
         row = {"t": int(time.time())}
 
         async def read(key, oid):
@@ -165,6 +149,8 @@ async def poll(
         def store(key, val):
             if val.__class__.__name__ in ("NoSuchObject", "NoSuchInstance", "EndOfMibView"):
                 return
+            if key == "status":
+                row["t"] = int(time.time())
             if key in profile.TEXT_FIELDS:
                 # PowerNet DisplayString values may include trailing NUL padding.
                 row[key] = (
@@ -257,14 +243,30 @@ class State:
     bundle: Path | None = None
     error: str = ""
     native_usb: bool = False
+    last_status_check: int | None = None
 
     @property
     def vendor(self):
         return "macos" if self.native_usb else self.cfg.get("vendor", "apc")
 
+    @property
+    def local_apc(self) -> bool:
+        return (
+            not self.demo
+            and self.vendor == "apc"
+            and self.cfg.get("host", "127.0.0.1").lower() in ("127.0.0.1", "localhost")
+        )
+
 
 def collect(state: State) -> None:
     session = PollSession()
+    watcher = None
+    recorder = history.StatusRecorder(state.db)
+
+    def on_status(timestamp: int, status: str) -> None:
+        recorder(timestamp, status)
+        state.last_status_check = timestamp
+
     deadline = time.monotonic()
     while True:
         try:
@@ -274,6 +276,13 @@ def collect(state: State) -> None:
                 row = asyncio.run(poll(state.cfg, session=session, planning=state.planning))
             history.record(state.db, row)
             state.error = ""
+            # Verify the profile with a normal poll before opening another SNMP session.
+            if state.local_apc and watcher is None and "status" in row:
+                recorder(row["t"], row["status"])
+                watcher = threading.Thread(
+                    target=apc_watch.run, args=(state.cfg, on_status), daemon=True
+                )
+                watcher.start()
         except (ConnectionError, ModuleNotFoundError) as exc:
             state.error = str(exc)
         except Exception:
@@ -308,7 +317,7 @@ def outage_history(state):
     if state.demo:
         episodes = summarize((sample_demo(t) for t in range(since, now + 1, 60)), now)
     else:
-        episodes = history.outages(state.db, since, now)
+        episodes = history.outages(state.db, since, now, include_transfers=state.vendor == "apc")
     return {"days": days, "episodes": episodes}
 
 
@@ -358,9 +367,19 @@ def dashboard(state: State, hours: int) -> dict:
     schedule = plan["due"] or plan["state"]
     if plan["estimated_window"]:
         schedule = " – ".join(plan["estimated_window"]) + " (estimate)"
+    check = None
+    if state.local_apc:
+        last = state.last_status_check
+        if last is None:
+            check = "Waiting for status"
+        elif 0 <= int(time.time()) - last <= history.STATUS_GAP:
+            check = "Active"
+        else:
+            check = "Interrupted"
     return dict(
         self_test_display=self_test_display(latest),
         version=VERSION,
+        status_check=check,
         replace_display={1: "No", 2: "Yes"}.get(latest.get("replace")),
         schedule_display=schedule,
         battery_plan=plan,

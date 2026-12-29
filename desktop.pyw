@@ -247,6 +247,60 @@ def mac_window(root, restore):
     root.bind("<Command-w>", lambda event: root.withdraw())
 
 
+def import_powerchute(root):
+    """Read a user-selected export locally. The dashboard remains read-only."""
+    import sqlite3
+    from tkinter import filedialog, messagebox
+
+    import history
+    import monitor
+    from powerchute_log import read_transfers
+
+    options = {}
+    if os.name == "nt":
+        folder = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        folder /= "APC/PowerChute Serial Shutdown/agent"
+        if folder.is_dir():
+            options["initialdir"] = str(folder)
+    path = filedialog.askopenfilename(
+        parent=root,
+        title="Select the PowerChute EventLog.txt export for this UPS",
+        filetypes=[("Text files", "*.txt"), ("All files", "*")],
+        **options,
+    )
+    if not path:
+        return
+    title = "Import PowerChute log"
+    try:
+        transfers = read_transfers(Path(path))
+    except ValueError as exc:
+        messagebox.showerror(title, str(exc), parent=root)
+        return
+    try:
+        state = monitor.load_state(None, False, None)
+        if state.demo or state.vendor != "apc":
+            raise ValueError
+        added = history.import_transfers(state.db, transfers, int(time.time()))
+    except (OSError, ValueError, sqlite3.Error):
+        messagebox.showerror(
+            title,
+            "Could not update outage history. Check the APC connection and try again.",
+            parent=root,
+        )
+        return
+    if added:
+        message = (
+            f"Imported {added} PowerChute transfer{'s' if added != 1 else ''}. "
+            "Open or refresh Outage history to see the results."
+        )
+    else:
+        message = (
+            "No new complete transfers in the past 90 days. "
+            "Previously imported transfers are skipped."
+        )
+    messagebox.showinfo(title, message, parent=root)
+
+
 def show_window(start_hidden=False):
     import tkinter as tk
     from tkinter import ttk
@@ -301,6 +355,12 @@ def show_window(start_hidden=False):
     ttk.Button(
         actions, text="Outage history", command=lambda: webbrowser.open(URL + "#outages")
     ).grid(row=0, column=1, sticky="w")
+    tools = ttk.Frame(main)
+    tools.grid(row=8, column=0, columnspan=2, sticky="ew", pady=8)
+    tools.columnconfigure((0, 1), weight=1)
+    import_button = ttk.Button(
+        tools, text="Import PowerChute log…", command=lambda: import_powerchute(root)
+    )
     commands = Queue()
     tray = None
 
@@ -349,11 +409,11 @@ def show_window(start_hidden=False):
                 login.set(not login.get())
                 messagebox.showerror("Cannot update startup setting", str(exc), parent=root)
 
-        ttk.Checkbutton(main, text="Start at sign-in", variable=login, command=toggle_login).grid(
-            row=8, column=0, sticky="w", pady=8
+        ttk.Checkbutton(tools, text="Start at sign-in", variable=login, command=toggle_login).grid(
+            row=0, column=0, sticky="w"
         )
-        ttk.Button(main, text="Exit Voltwatch", command=root.destroy).grid(
-            row=8, column=1, sticky="w"
+        ttk.Button(tools, text="Exit Voltwatch", command=root.destroy).grid(
+            row=0, column=2, sticky="e"
         )
         hint = ttk.Label(
             main,
@@ -366,12 +426,12 @@ def show_window(start_hidden=False):
     elif sys.platform == "darwin":
         mac_window(root, restore)
         ttk.Button(
-            main,
+            tools,
             text="Show data folder",
             command=lambda: subprocess.Popen(["/usr/bin/open", str(data_directory())]),
-        ).grid(row=8, column=0, sticky="w", pady=8)
-        ttk.Button(main, text="Quit Voltwatch", command=root.destroy).grid(
-            row=8, column=1, sticky="w"
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Button(tools, text="Quit Voltwatch", command=root.destroy).grid(
+            row=0, column=2, sticky="e"
         )
         ttk.Label(
             main, text="Close the window to keep recording. Click the Dock icon to reopen."
@@ -408,6 +468,7 @@ def show_window(start_hidden=False):
         # The worker will stop only a collector it launched. Wait for that
         # collector to release its port before starting its replacement.
         restarting = True
+        import_button.grid_remove()
         setup_button.state(["disabled"])
         stop.set()
         model.set("Voltwatch")
@@ -446,6 +507,14 @@ def show_window(start_hidden=False):
                 data = updates.get_nowait()
                 if data.get("stopped"):
                     restore()
+                if (
+                    data.get("vendor") == "apc"
+                    and not data.get("demo")
+                    and not data.get("external_monitor")
+                ):
+                    import_button.grid(row=0, column=1, sticky="w")
+                else:
+                    import_button.grid_remove()
                 row = (data.get("rows") or [{}])[-1]
                 model.set(row.get("model") or "Voltwatch")
                 mode.set(

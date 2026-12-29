@@ -14,3 +14,6 @@ __pycache__/
 # Finder metadata and local application builds
 .DS_Store
 /dist/
+
+# Private PowerChute exports
+[Ee]vent[Ll]og*.[Tt][Xx][Tt]

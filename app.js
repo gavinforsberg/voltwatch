@@ -40,12 +40,13 @@ const fmt = (t) =>
     hour: '2-digit',
     minute: '2-digit',
   });
-const stamp = (t) =>
+const stamp = (t, seconds = false) =>
   new Date(t * 1000).toLocaleString([], {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    second: seconds ? '2-digit' : undefined,
   });
 let tab = 'Overview',
   hours = 24,
@@ -400,21 +401,32 @@ function outageHistory() {
       const duration =
         seconds === 0
           ? 'One sample'
-          : measurement(Math.round(seconds / 6) / 10, ' min');
+          : seconds < 60
+            ? measurement(seconds, ' s')
+            : measurement(Math.round(seconds / 6) / 10, ' min');
+      const source =
+        e.source === 'powerchute'
+          ? 'PowerChute log'
+          : e.source === 'status'
+            ? 'APC status'
+            : 'Minute sample';
       return (
         '<tr><td>' +
-        stamp(e.start) +
+        stamp(e.start, true) +
+        html`<br /><small>${source}</small>` +
         (e.observed_transfer ? '' : '<br><small>Start unknown</small>') +
         '</td><td>' +
         esc(e.outcome) +
         '<br><small>' +
-        stamp(e.restored ?? e.last) +
+        stamp(e.restored ?? e.last, true) +
         '</small></td><td>' +
         duration +
         '</td><td>' +
-        measurement(e.first_charge, '%') +
-        ' → ' +
-        measurement(e.last_charge, '%') +
+        (e.first_charge == null && e.last_charge == null
+          ? '—'
+          : measurement(e.first_charge, '%') +
+            ' → ' +
+            measurement(e.last_charge, '%')) +
         '</td><td>' +
         measurement(e.average_load, '%') +
         '</td><td>' +
@@ -426,7 +438,16 @@ function outageHistory() {
   return (
     '<section class="card"><h3>Outage history</h3><p>On-battery periods in the past ' +
     outageData.days +
-    ' days. Duration runs from the first battery reading to observed utility restoration or the last battery reading. Sampling is approximately once per minute.</p>' +
+    ' days. Duration ends at the observed return to utility power or the last battery reading. ' +
+    (data.status_check === 'Active'
+      ? 'Voltwatch checks local APC status about once a second. Charge and load are sampled once a minute.'
+      : data.status_check
+        ? 'One-second APC checks are waiting for a response. Full readings are scheduled once a minute.'
+        : 'Voltwatch samples once a minute.') +
+    '</p>' +
+    (!data.demo && data.vendor === 'apc'
+      ? '<p>Missing a short transfer? In the Voltwatch desktop window, select <strong>Import PowerChute log…</strong> and choose your EventLog.txt export. Refresh this page after importing.</p>'
+      : '') +
     (rows
       ? '<div class="outage-scroll"><table class="outages"><thead><tr><th>First observed</th><th>Outcome / last seen</th><th>Observed duration</th><th>Battery charge</th><th>Avg. load</th><th>Initial runtime estimate</th></tr></thead><tbody>' +
         rows +
@@ -495,6 +516,9 @@ const views = {
         pair('Agent', data.host) +
         pair('Voltwatch version', data.version) +
         pair('Collection interval', '60 seconds') +
+        (data.status_check
+          ? pair('APC status check', data.status_check + ' · 1 second')
+          : '') +
         '</dl><p>' +
         (data.demo
           ? 'To see live readings, open Connection Setup in the Voltwatch desktop window. Import your existing connection.toml or choose APC PowerChute or CyberPower PowerPanel. Select Test Connection, then Save &amp; Connect.'

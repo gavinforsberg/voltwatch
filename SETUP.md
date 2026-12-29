@@ -2,7 +2,7 @@
 
 ## Install Voltwatch
 
-Run the [Windows x64 installer](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.0/Voltwatch-Windows-x64-Setup.exe) and open **Voltwatch** from Start. Setup installs the app for your account under `%LOCALAPPDATA%\Programs\Voltwatch`. Python and the SNMP libraries are included.
+Run the [Windows x64 installer](https://github.com/gavinforsberg/voltwatch/releases/download/v1.3.1/Voltwatch-Windows-x64-Setup.exe) and open **Voltwatch** from Start. Setup installs the app for your account under `%LOCALAPPDATA%\Programs\Voltwatch`. Python and the SNMP libraries are included.
 
 If you see **Demo mode**, the readings are simulated. Open **Connection Setup** in the desktop window to connect your UPS.
 
@@ -44,10 +44,20 @@ Install Python 3.11 or newer with Tk and extract or clone the repository into a 
 
 For the browser dashboard alone, double-click **Start Voltwatch.cmd** or run `python .\start.py` from PowerShell. Keep the console open to continue recording.
 
+## Recover short APC transfers
+
+With PowerChute on this computer (`127.0.0.1` or `localhost`), Voltwatch checks the APC power source about once a second after the first successful reading. Keep Voltwatch running in the tray. To verify the checks, open the dashboard and look for **Connection → APC status check → Active**. A transfer can still fall between checks, go unreported by the SNMP agent, or occur while the computer is asleep. Remote SNMP, PowerPanel, and direct macOS USB retain their one-minute interval.
+
+1. In PowerChute Serial Shutdown, open **View Event Log** and choose **Export**. If you already have a current `EventLog.txt`, use that file. The usual location is `C:\Program Files\APC\PowerChute Serial Shutdown\agent`.
+2. In the Voltwatch desktop window with your APC profile active, choose **Import PowerChute log…** and select the export for this UPS. If you started a separate dashboard server, stop it and restart the desktop app first.
+3. Open or refresh **Outage history**. Check the source and duration under each transfer. A dash means that no telemetry reading was available.
+
+Use an English export with month/day/year dates and 24-hour times, up to 8 MiB. Import on a computer in the same time zone as PowerChute. Voltwatch stores only paired **On Battery** and **No Longer On Battery** times from the past 90 days. Reimporting the same file skips duplicates. When readings overlap, the log supplies the times and minute samples supply any measured charge, load, and runtime. Keep the original export private.
+
 ## Read the battery history
 
 Use **Battery health** to review the last self-test and date, replacement indicator, battery voltage, internal temperature and recorded replacement date. Each field depends on model and firmware support. Check the recorded battery date after replacing a battery.
 
-Chart and CSV ranges end at the current time. CSV timestamps are Unix seconds. The event log lists transitions between sampled readings, so events shorter than a collection interval can be missed. A stale-data banner identifies an interrupted connection.
+Chart and CSV ranges end at the current time. CSV timestamps are Unix seconds. Charts, CSV and **Event log** use the one-minute readings. **Outage history** also shows short APC transfers from the status checks and imported logs. A stale-data banner identifies an interrupted connection.
 
 [Schneider Electric PowerChute Serial Shutdown Agent User Guide](https://resource.fs.com/mall/resource/powerchute-serial-shutdown-installation-guide.pdf)
