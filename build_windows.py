@@ -53,6 +53,7 @@ def freeze(work: Path) -> Path:
         # PySNMP dynamically reads MIB source files from the filesystem.
         "--collect-all=pysnmp",
     ]
+    command.append(f"--add-binary={ROOT / 'updates' / 'Voltwatch.Update.exe'}:.")
     for asset in ASSETS:
         command.append(f"--add-data={ROOT / asset}:.")
     for package in ("cryptography", "pyasn1", "cffi", "pycparser"):
@@ -97,6 +98,7 @@ def uninstall_manifest(app: Path, output: Path) -> None:
 def main() -> None:
     if sys.platform != "win32" or sysconfig.get_platform() != "win-amd64":
         raise SystemExit("Build on Windows with x64 Python.")
+    subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "updates/release.ps1", "Build"], cwd=ROOT, check=True)
     compiler = find_nsis()
     output = ROOT / "dist" / "Voltwatch-Windows-x64-Setup.exe"
     output.parent.mkdir(exist_ok=True)

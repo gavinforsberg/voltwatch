@@ -9,12 +9,14 @@ Monitor an APC or CyberPower UPS from your desktop. Voltwatch records readings l
 
 ## Install
 
-| Voltwatch 1.4.0 | Download | Installation |
+| Voltwatch 1.5.0 | Download | Installation |
 | --- | --- | --- |
-| Windows 10/11 x64 | [Windows installer (.exe)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.4.0/Voltwatch-Windows-x64-Setup.exe) | Run Setup, then open **Voltwatch** from Start. |
-| macOS 12+ on Apple Silicon or Intel | [Universal Mac app (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.4.0/Voltwatch-Mac-Universal.zip) | Expand the ZIP in Finder and drag **Voltwatch.app** into **Applications**. |
+| Windows 10/11 x64 | [Windows installer (.exe)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.5.0/Voltwatch-Windows-x64-Setup.exe) | Run Setup, then open **Voltwatch** from Start. |
+| macOS (1.4.0) 12+ on Apple Silicon or Intel | [Universal Mac app (.zip)](https://github.com/gavinforsberg/voltwatch/releases/download/v1.4.0/Voltwatch-Mac-Universal.zip) | Expand the ZIP in Finder and drag **Voltwatch.app** into **Applications**. |
 
-Both downloads include Python and the monitoring libraries. These builds are unsigned and the Mac app is not notarized. Your operating system may warn or block the first launch. See the [release notes](https://github.com/gavinforsberg/voltwatch/releases/tag/v1.4.0) and [SHA-256 checksums](https://github.com/gavinforsberg/voltwatch/releases/download/v1.4.0/SHA256SUMS.txt).
+**Windows updates** · Choose **Desktop window → Check for Updates** in Voltwatch 1.5.0 or later. The app checks GitHub only on request. Confirm the download, then choose **Exit Voltwatch** from the tray when prompted. The updater verifies the signed release manifest and the download’s SHA-256 hash before starting Windows Setup. Older versions need a manual download first.
+
+Both downloads include Python and the monitoring libraries. These builds are unsigned and the Mac app is not notarized. Your operating system may warn or block the first launch. See the [release notes](https://github.com/gavinforsberg/voltwatch/releases/tag/v1.5.0) and [SHA-256 checksums](https://github.com/gavinforsberg/voltwatch/releases/download/v1.5.0/SHA256SUMS.txt).
 
 **Already running Voltwatch from a Windows source folder?** [Move your profile and history](SETUP.md#move-from-a-windows-source-folder) before starting live monitoring in the installed copy. Existing source installations still work.
 
@@ -43,6 +45,8 @@ Choose **Event log** in the desktop app for a chronological list of power change
 Select **Open full dashboard** for charts, event history, and CSV export. Under **Battery health**, compare runtime estimates at similar loads, review available self-test results, and check the [battery replacement schedule](BATTERY.md). A full charge alone cannot establish remaining battery life. Available measurements depend on the device and connection. Voltwatch only reads telemetry. Configure automatic shutdown in the operating system or vendor software.
 
 ## Development
+
+See [Windows update signing](updates/README.md) before publishing a release.
 
 ### Run from source
 

@@ -311,7 +311,7 @@ def show_window(start_hidden=False):
         root.tk.call("tk", "appname", "Voltwatch")
     root.title(TITLE)
     font = "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"
-    root.geometry("620x540")
+    root.geometry("620x585")
     root.minsize(540, 510)
     if os.name == "nt":
         root.iconbitmap(str(ROOT / "voltwatch.ico"))
@@ -415,6 +415,15 @@ def show_window(start_hidden=False):
 
         ttk.Checkbutton(tools, text="Start at sign-in", variable=login, command=toggle_login).grid(
             row=0, column=0, sticky="w"
+        )
+        def check_updates():
+            try:
+                subprocess.Popen([str(ROOT / "Voltwatch.Update.exe"), str(os.getpid())])
+            except OSError:
+                messagebox.showerror("Check for Updates", "Use the Windows installer to restore the updater.", parent=root)
+
+        ttk.Button(tools, text="Check for Updates", command=check_updates).grid(
+            row=1, column=0, sticky="w", pady=4
         )
         ttk.Button(tools, text="Exit Voltwatch", command=root.destroy).grid(
             row=0, column=2, sticky="e"
